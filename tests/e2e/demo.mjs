@@ -42,6 +42,9 @@ function isAllowedStaticPath(pathname) {
   if (pathname.startsWith('/views/') || pathname.startsWith('/lib/')) {
     return /\.(js|css)$/.test(pathname);
   }
+  if (pathname.startsWith('/assets/')) {
+    return /\.(svg|png|jpe?g|webp)$/i.test(pathname);
+  }
   return false;
 }
 
@@ -238,6 +241,30 @@ export async function runDemoScenario({ browser, reporter, root }) {
           const n = await countOf(page, '[data-testid="resume-item"]');
           assert.ok(n >= 3, `应显示 3 个简历版本，实际 ${n}`);
           await waitVisible(page, '[data-testid="resume-upload-btn"]');
+          await waitVisible(page, '[data-testid="layout-font-size"]');
+          await page.waitForFunction(() => {
+            const img = document.querySelector('#resume-preview .resume-photo');
+            return Boolean(img && img.complete && img.naturalWidth > 0);
+          }, null, { timeout: 10000 });
+          const resumeInfo = await page.evaluate(() => {
+            const img = document.querySelector('#resume-preview .resume-photo');
+            const panel = document.querySelector('#resume-preview .name-panel');
+            const titles = document.querySelectorAll('#resume-preview .resume-section-title');
+            const slider = document.querySelector('[data-testid="layout-font-size"]');
+            const status = document.querySelector('[data-testid="resume-page-status"]');
+            return {
+              photoSrc: img ? img.getAttribute('src') || '' : '',
+              hasPanel: Boolean(panel),
+              titleCount: titles.length,
+              sliderVisible: Boolean(slider && slider.offsetParent !== null),
+              statusText: status ? status.textContent || '' : '',
+            };
+          });
+          assert.ok(resumeInfo.photoSrc.startsWith('data:image/'), `演示简历头像应为 data:image 开头，实际：${resumeInfo.photoSrc.slice(0, 40)}`);
+          assert.ok(resumeInfo.hasPanel, '演示简历应包含旧版 .name-panel 姓名色块');
+          assert.ok(resumeInfo.titleCount >= 3, `演示简历应包含旧版 .resume-section-title，实际 ${resumeInfo.titleCount}`);
+          assert.ok(resumeInfo.sliderVisible, '演示站应显示排版设置 layout-font-size');
+          assert.ok(/单页范围内|内容超出一页/.test(resumeInfo.statusText), `单页状态文案异常：${resumeInfo.statusText}`);
         },
       },
       {
@@ -367,6 +394,57 @@ export async function runDemoScenario({ browser, reporter, root }) {
         try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
       }
       assertNoNewErrors(errors, errStart, '演示站上传已有简历');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2b2. 证件照上传与刷新持久化（演示模式） ------------------------------ */
+    await scenario.step('演示交互：上传证件照并保存 → 刷新后头像仍在', async () => {
+      const errStart = errors.length;
+      await page.waitForSelector('[data-testid="profile-photo-file"]', { state: 'attached', timeout: 10000 });
+      const originalSrc = await page.evaluate(() => {
+        const img = document.querySelector('[data-testid="profile-photo-preview"]');
+        return img ? img.src : '';
+      });
+      assert.ok(originalSrc.startsWith('data:image/'), `演示站初始证件照应为 data:image，实际：${originalSrc.slice(0, 40)}`);
+      await page.locator('[data-testid="profile-photo-file"]').setInputFiles({
+        name: '演示证件照.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(TINY_PNG_BASE64, 'base64'),
+      });
+      await page.waitForFunction((original) => {
+        const img = document.querySelector('[data-testid="profile-photo-preview"]');
+        return Boolean(img && img.src.startsWith('data:image/') && img.src !== original);
+      }, originalSrc, { timeout: 10000 });
+      await waitVisible(page, '[data-testid="profile-photo-remove"]');
+      const uploadedSrc = await page.evaluate(() => {
+        const img = document.querySelector('[data-testid="profile-photo-preview"]');
+        return img ? img.src : '';
+      });
+      assert.ok(uploadedSrc.startsWith('data:image/'), '演示模式上传后缩略图应为 data:image');
+      await page.locator('[data-testid="profile-save"]').click();
+      await page.waitForFunction((uploaded) => {
+        try {
+          const raw = window.localStorage.getItem('jobflow-demo-v2');
+          if (!raw) return false;
+          const data = JSON.parse(raw);
+          return Boolean(data && data.profile && data.profile.basic && data.profile.basic.photo === uploaded);
+        } catch {
+          return false;
+        }
+      }, uploadedSrc, { timeout: 10000 });
+      await page.reload({ waitUntil: 'load' });
+      await waitVisible(page, '[data-testid="app-shell"]');
+      await waitVisible(page, '[data-testid="resume-view"]', 15000);
+      await page.waitForFunction((uploaded) => {
+        const profileImg = document.querySelector('[data-testid="profile-photo-preview"]');
+        const previewImg = document.querySelector('#resume-preview .resume-photo');
+        return Boolean(
+          profileImg && profileImg.src === uploaded
+          && previewImg && previewImg.src === uploaded
+        );
+      }, uploadedSrc, { timeout: 15000 });
+      await waitVisible(page, '[data-testid="resume-page-status"]', 10000);
+      assertNoNewErrors(errors, errStart, '演示站证件照上传与刷新');
     });
     if (scenario.failed) return;
 

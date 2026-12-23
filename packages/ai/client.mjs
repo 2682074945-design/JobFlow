@@ -27,6 +27,14 @@ function scrubSecret(text, secret) {
   return out
 }
 
+// 兜底：纯文本任务发往模型前移除头像 data URL（视觉任务走多模态分支，不经过此处）
+function scrubPhotoFromPrompt(text) {
+  let out = String(text === undefined || text === null ? '' : text)
+  out = out.replace(/("photo"\s*:\s*")[^"]*(")/gi, '$1$2')
+  out = out.replace(/data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=\s]*/gi, '')
+  return out
+}
+
 function normalizeBaseUrl(baseUrl) {
   const raw = String(baseUrl || '').trim() || 'https://dashscope.aliyuncs.com/compatible-mode/v1'
   return raw.replace(/\/+$/, '')
@@ -284,9 +292,10 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
       if (isMultimodal) {
         userContent = user
       } else {
-        userContent = user !== undefined && user !== null && String(user).trim()
+        const rawUser = user !== undefined && user !== null && String(user).trim()
           ? String(user)
           : JSON.stringify(payload && typeof payload === 'object' ? payload : {})
+        userContent = scrubPhotoFromPrompt(rawUser)
       }
       messages.push({ role: 'user', content: userContent })
 

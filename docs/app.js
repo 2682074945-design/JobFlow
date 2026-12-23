@@ -260,6 +260,22 @@ async function renderRoute() {
 /* ------------------------------------------------------------------ */
 /* 打印支持：简历（#resume-preview）与报告（.print-area / 报告区域）     */
 /* ------------------------------------------------------------------ */
+const PRINT_PAGE_STYLE_ID = 'print-page-style';
+
+function setResumePageStyle(enabled) {
+  let style = document.getElementById(PRINT_PAGE_STYLE_ID);
+  if (enabled) {
+    if (!style) {
+      style = document.createElement('style');
+      style.id = PRINT_PAGE_STYLE_ID;
+      style.textContent = '@page { size: A4; margin: 0; }';
+      document.head.appendChild(style);
+    }
+  } else if (style) {
+    style.remove();
+  }
+}
+
 function preparePrint() {
   let root = document.getElementById('print-root');
   if (!root) {
@@ -269,12 +285,16 @@ function preparePrint() {
     document.body.appendChild(root);
   }
   root.innerHTML = '';
-  const target = document.querySelector('#resume-preview')
+  const resumeTarget = document.querySelector('#resume-preview');
+  const target = resumeTarget
     || document.querySelector('.print-area')
     || document.querySelector('[data-testid="interview-report"]')
     || document.querySelector('[data-testid="review-detail"]');
+  document.body.classList.remove('print-target-resume', 'print-target-report');
   if (!target) {
+    root.removeAttribute('data-print-target');
     document.body.classList.remove('has-print-target');
+    setResumePageStyle(false);
     return;
   }
   const clone = target.cloneNode(true);
@@ -282,13 +302,24 @@ function preparePrint() {
   clone.removeAttribute('data-testid');
   clone.classList.add('print-clone');
   root.appendChild(clone);
+  if (resumeTarget) {
+    root.setAttribute('data-print-target', 'resume');
+    document.body.classList.add('print-target-resume');
+    setResumePageStyle(true);
+  } else {
+    root.setAttribute('data-print-target', 'report');
+    document.body.classList.add('print-target-report');
+    setResumePageStyle(false);
+  }
   document.body.classList.add('has-print-target');
 }
 
 function clearPrint() {
   const root = document.getElementById('print-root');
   if (root) root.innerHTML = '';
-  document.body.classList.remove('has-print-target');
+  if (root) root.removeAttribute('data-print-target');
+  document.body.classList.remove('has-print-target', 'print-target-resume', 'print-target-report');
+  setResumePageStyle(false);
 }
 
 /* ------------------------------------------------------------------ */

@@ -1,6 +1,12 @@
 // 个人经历库路由
 import { readJson, sendJson, HttpError } from '../http-utils.mjs'
-import { normalizeProfile, BASIC_FIELDS, ITEM_TYPES } from '../../packages/shared/model.mjs'
+import {
+  normalizeProfile,
+  normalizeLayout,
+  BASIC_FIELDS,
+  ITEM_TYPES,
+  isValidPhoto
+} from '../../packages/shared/model.mjs'
 
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
@@ -17,6 +23,19 @@ export function validateProfileInput(profile, label = 'profile') {
       if (v !== undefined && v !== null && typeof v !== 'string') {
         throw new HttpError(400, 'VALIDATION_ERROR', `${label}.basic.${field} 必须为字符串`)
       }
+    }
+    const photo = profile.basic.photo
+    if (typeof photo === 'string' && photo.trim() && !isValidPhoto(photo)) {
+      throw new HttpError(
+        400,
+        'VALIDATION_ERROR',
+        `${label}.basic.photo 必须为空或合法的 data:image/(png|jpeg|jpg|webp);base64 数据 URL`
+      )
+    }
+  }
+  if (profile.layout !== undefined && profile.layout !== null) {
+    if (!isPlainObject(profile.layout)) {
+      throw new HttpError(400, 'VALIDATION_ERROR', `${label}.layout 必须为对象`)
     }
   }
   if (profile.skills !== undefined) {
@@ -57,7 +76,15 @@ export function register(router, ctx) {
       throw new HttpError(400, 'VALIDATION_ERROR', '请求体必须包含 profile 对象')
     }
     validateProfileInput(body.profile)
-    const profile = normalizeProfile(body.profile)
+    const current = store.getSection('profile')
+    const raw = body.profile
+    const hasPhoto =
+      isPlainObject(raw.basic) && Object.prototype.hasOwnProperty.call(raw.basic, 'photo')
+    const hasLayout = Object.prototype.hasOwnProperty.call(raw, 'layout')
+    const profile = normalizeProfile(raw)
+    // 旧客户端/局部提交未携带 photo 或 layout 时，保留原值而不是清空
+    if (!hasPhoto) profile.basic.photo = isPlainObject(current) && current.basic ? current.basic.photo || '' : ''
+    if (!hasLayout) profile.layout = normalizeLayout(isPlainObject(current) ? current.layout : undefined)
     store.setSection('profile', profile)
     sendJson(res, 200, { profile })
   })

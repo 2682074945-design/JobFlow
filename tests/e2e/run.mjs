@@ -14,6 +14,7 @@ import {
   createReporter,
   createScenario,
   getFreePort,
+  inspectPdf,
   listExpectedResourceErrors,
   launchBrowser,
   takeExpectedResourceErrors,
@@ -284,6 +285,309 @@ async function runLocalScenario({ browser, reporter }) {
       } finally {
         try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
       }
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2c. 证件照与旧版排版 ------------------------------ */
+    await scenario.step('简历页：上传证件照 → 保存经历库 → 预览显示头像与旧版排版结构', async () => {
+      const errStart = errors.length;
+      const closeBtn = page.locator('#editor-card [data-action="close-editor"]');
+      if (await closeBtn.isVisible()) await closeBtn.click();
+      await page.waitForSelector('[data-testid="profile-photo-file"]', { state: 'attached', timeout: 5000 });
+      const originalPreview = await page.locator('[data-testid="profile-photo-preview"]').getAttribute('src');
+      await page.locator('[data-testid="profile-photo-file"]').setInputFiles({
+        name: '证件照.png',
+        mimeType: 'image/png',
+        buffer: Buffer.from(TINY_PNG_BASE64, 'base64'),
+      });
+      await page.waitForFunction((original) => {
+        const img = document.querySelector('[data-testid="profile-photo-preview"]');
+        return Boolean(img && img.src.startsWith('data:image/') && img.src !== original);
+      }, originalPreview || '', { timeout: 10000 });
+      await waitVisible(page, '[data-testid="profile-photo-remove"]');
+      const uploadedSrc = await page.evaluate(() => {
+        const img = document.querySelector('[data-testid="profile-photo-preview"]');
+        return img ? img.src : '';
+      });
+      assert.ok(uploadedSrc.startsWith('data:image/'), `上传后缩略图应为 data:image，实际：${uploadedSrc.slice(0, 40)}`);
+
+      const savePhotoResp = waitResponse(page, 'PUT', '/api/profile');
+      await page.locator('[data-testid="profile-save"]').click();
+      await waitResponseOk(savePhotoResp, '保存含证件照的经历库');
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        return Boolean(img && img.src.startsWith('data:image/') && img.complete && img.naturalWidth > 0);
+      }, null, { timeout: 10000 });
+      const photoPreviewInfo = await page.evaluate(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        const panel = document.querySelector('#resume-preview .name-panel');
+        const frame = document.querySelector('#resume-preview .resume-photo-frame');
+        const titles = Array.from(document.querySelectorAll('#resume-preview .resume-section-title'));
+        const profileImg = document.querySelector('[data-testid="profile-photo-preview"]');
+        return {
+          imgSrc: img ? img.getAttribute('src') || '' : '',
+          panelText: panel ? panel.textContent || '' : '',
+          hasFrame: Boolean(frame),
+          titleCount: titles.length,
+          profileSrc: profileImg ? profileImg.getAttribute('src') || '' : '',
+        };
+      });
+      assert.ok(photoPreviewInfo.imgSrc.startsWith('data:image/'), '预览 .resume-photo 应使用上传的 data:image 头像');
+      assert.ok(photoPreviewInfo.profileSrc.startsWith('data:image/'), '经历库缩略图保存后仍应显示上传头像');
+      assert.ok(photoPreviewInfo.hasFrame, '预览应包含旧版 .resume-photo-frame 结构');
+      assert.ok(photoPreviewInfo.panelText.includes('上传测试用户'), `名字色块应显示姓名，实际：${photoPreviewInfo.panelText}`);
+      assert.ok(photoPreviewInfo.titleCount >= 3, `旧版章节标题应至少渲染 3 个，实际：${photoPreviewInfo.titleCount}`);
+      assertNoNewErrors(errors, errStart, '上传证件照');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2d. 排版设置 ------------------------------ */
+    await scenario.step('简历页：调整排版字号 → 预览 CSS 变量更新、单页状态可见并随经历库保存', async () => {
+      const errStart = errors.length;
+      await waitVisible(page, '[data-testid="layout-settings"]');
+      await waitVisible(page, '[data-testid="layout-font-size"]');
+      await page.locator('[data-testid="layout-font-size"]').evaluate((el) => {
+        el.value = '10.5';
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await page.waitForFunction(() => {
+        const paper = document.querySelector('#resume-preview .resume-paper');
+        return Boolean(paper && paper.style.getPropertyValue('--resume-font-size').trim() === '10.5pt');
+      }, null, { timeout: 5000 });
+      const labelText = (await page.locator('[data-testid="layout-font-size-value"]').innerText()).trim();
+      assert.equal(labelText, '10.5', '字号标签应同步显示 10.5');
+      const statusText = (await page.locator('[data-testid="resume-page-status"]').innerText()).trim();
+      assert.ok(/单页范围内|内容超出一页/.test(statusText), `单页状态文案异常：${statusText}`);
+
+      const saveLayoutResp = waitResponse(page, 'PUT', '/api/profile');
+      await page.locator('[data-testid="profile-save"]').click();
+      await waitResponseOk(saveLayoutResp, '保存排版设置');
+      await page.waitForFunction(() => {
+        const paper = document.querySelector('#resume-preview .resume-paper');
+        return Boolean(paper && paper.style.getPropertyValue('--resume-font-size').trim() === '10.5pt');
+      }, null, { timeout: 5000 });
+      assertNoNewErrors(errors, errStart, '排版设置');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2e. 新建/优化保留头像与排版 ------------------------------ */
+    await scenario.step('简历页：新建主简历保存 → 保守优化并保存新版本 → 头像与排版仍在', async () => {
+      const errStart = errors.length;
+      const createResp = waitResponse(page, 'POST', '/api/resumes');
+      await page.locator('[data-testid="resume-new"]').click();
+      await waitResponseOk(createResp, '新建带头像主简历');
+      await waitVisible(page, '[data-testid="resume-editor"]');
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        const paper = document.querySelector('#resume-preview .resume-paper');
+        return Boolean(img && img.src.startsWith('data:image/') && paper && paper.style.getPropertyValue('--resume-font-size').trim() === '10.5pt');
+      }, null, { timeout: 10000 });
+      assert.equal(await page.locator('[data-testid="layout-font-size"]').inputValue(), '10.5', '选中新建主简历后排版设置应同步为 10.5');
+
+      const saveResumeResp = waitResponse(page, 'PUT', /^\/api\/resumes\/[^/]+$/);
+      await page.locator('[data-testid="resume-save"]').click();
+      await waitResponseOk(saveResumeResp, '保存带头像主简历');
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        const paper = document.querySelector('#resume-preview .resume-paper');
+        return Boolean(img && img.src.startsWith('data:image/') && paper && paper.style.getPropertyValue('--resume-font-size').trim() === '10.5pt');
+      }, null, { timeout: 10000 });
+
+      const optimizeResp = waitResponse(page, 'POST', '/api/resumes/optimize');
+      await page.locator('[data-testid="btn-optimize-conservative"]').click();
+      await waitResponseOk(optimizeResp, '保守优化');
+      await waitVisible(page, '[data-testid="optimize-save-new"]', 15000);
+      const saveOptimizedResp = waitResponse(page, 'POST', '/api/resumes');
+      await page.locator('[data-testid="optimize-save-new"]').click();
+      await waitResponseOk(saveOptimizedResp, '保存优化版本');
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        const paper = document.querySelector('#resume-preview .resume-paper');
+        const editorImg = document.querySelector('[data-testid="resume-photo-preview"]');
+        return Boolean(
+          document.querySelector('[data-testid="resume-editor"]')
+          && img && img.src.startsWith('data:image/')
+          && paper && paper.style.getPropertyValue('--resume-font-size').trim() === '10.5pt'
+          && editorImg && editorImg.src.startsWith('data:image/')
+        );
+      }, null, { timeout: 15000 });
+      assert.equal(await page.locator('[data-testid="layout-font-size"]').inputValue(), '10.5', '优化版本应保留源排版字号');
+      assertNoNewErrors(errors, errStart, '优化保留头像与排版');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2e2. 直接编辑 + 重点强调 + 刷新取消 ------------------------------ */
+    await scenario.step('简历页：直接编辑文字实时预览 → 要点选中文字设为重点 → 保存刷新后仍在 → 选区内再次点击取消', async () => {
+      const errStart = errors.length;
+      await waitVisible(page, '[data-testid="resume-editor"]');
+      await waitVisible(page, '[data-testid="resume-basic-title"]');
+      await waitVisible(page, '[data-testid="resume-summary"]');
+      await waitVisible(page, '[data-testid="resume-dirty-status"]');
+      assert.equal((await page.locator('[data-testid="resume-dirty-status"]').innerText()).trim(), '已保存', '刚打开的简历应显示已保存');
+
+      const editedTitle = 'AI 产品经理（直接编辑）';
+      await page.locator('[data-testid="resume-basic-title"]').fill(editedTitle);
+      await page.waitForFunction((expected) => {
+        const panel = document.querySelector('#resume-preview .name-panel');
+        const status = document.querySelector('[data-testid="resume-dirty-status"]');
+        return Boolean(panel && panel.textContent.includes(expected) && status && status.textContent.includes('有未保存修改'));
+      }, editedTitle, { timeout: 10000 });
+
+      const bulletsTextareas = page.locator('textarea[data-bind="edit.item.bullets"]');
+      const taCount = await bulletsTextareas.count();
+      let targetIndex = -1;
+      for (let i = 0; i < taCount; i += 1) {
+        const val = await bulletsTextareas.nth(i).inputValue();
+        if (val.split('\n').some((line) => line.trim().length >= 6 && !line.includes('[[') && !line.includes(']]'))) {
+          targetIndex = i;
+          break;
+        }
+      }
+      assert.ok(targetIndex >= 0, '应至少有一个可设置重点的要点文本框');
+      const bulletsTa = bulletsTextareas.nth(targetIndex);
+      const taId = await bulletsTa.getAttribute('id');
+      const toggle = page.locator(`[data-testid="resume-emphasis-toggle"][data-emphasis-for="${taId}"]`);
+      assert.equal(await toggle.count(), 1, `要点文本框应关联一个「重点强调」按钮（data-emphasis-for=${taId}）`);
+      const selection = await bulletsTa.evaluate((el) => {
+        const value = el.value;
+        let offset = 0;
+        for (const line of value.split('\n')) {
+          if (line.trim().length >= 6 && !line.includes('[[') && !line.includes(']]')) {
+            const start = offset + line.length - 6;
+            const end = offset + line.length;
+            el.focus();
+            el.setSelectionRange(start, end);
+            return { start, end, text: value.slice(start, end) };
+          }
+          offset += line.length + 1;
+        }
+        return null;
+      });
+      assert.ok(selection && selection.text.length >= 2, '应能在要点 textarea 中选中一段普通文字');
+      await toggle.click();
+      const marker = `[[${selection.text}]]`;
+      await page.waitForFunction(({ index, expected }) => {
+        const list = Array.from(document.querySelectorAll('textarea[data-bind="edit.item.bullets"]'));
+        return Boolean(list[index] && list[index].value.includes(expected));
+      }, { index: targetIndex, expected: marker }, { timeout: 10000 });
+      const emphasisInfo = await page.evaluate(() => {
+        const preview = document.querySelector('#resume-preview');
+        const strongs = preview ? Array.from(preview.querySelectorAll('.resume-emphasis')) : [];
+        const printStrongs = document.querySelectorAll('#print-root .resume-emphasis');
+        return {
+          previewCount: strongs.length,
+          previewText: strongs.map((x) => x.textContent || '').join('|'),
+          hasBrackets: preview ? (preview.textContent || '').includes('[[') || (preview.textContent || '').includes(']]') : true,
+          printCount: printStrongs.length,
+          dirty: document.querySelector('[data-testid="resume-dirty-status"]')?.textContent || '',
+          status: document.querySelector('[data-testid="emphasis-status"]')?.textContent || '',
+        };
+      });
+      assert.ok(emphasisInfo.previewCount >= 1, '预览应渲染 .resume-emphasis 重点样式');
+      assert.ok(emphasisInfo.previewText.trim().length > 0, '重点元素应包含选中文字');
+      assert.equal(emphasisInfo.hasBrackets, false, '预览不应显示 [[ ]] 标记符号');
+      assert.ok(emphasisInfo.printCount >= 1, '打印克隆中应包含 .resume-emphasis 样式');
+      assert.ok(emphasisInfo.dirty.includes('有未保存修改'), `添加重点后应提示有未保存修改，实际：${emphasisInfo.dirty}`);
+      assert.ok(emphasisInfo.status.includes('已将所选文字设为'), `强调状态提示异常：${emphasisInfo.status}`);
+
+      const saveEmphasisResp = waitResponse(page, 'PUT', /^\/api\/resumes\/[^/]+$/);
+      await page.locator('[data-testid="resume-save"]').click();
+      await waitResponseOk(saveEmphasisResp, '保存重点强调');
+      await page.waitForFunction(() => {
+        const status = document.querySelector('[data-testid="resume-dirty-status"]');
+        return Boolean(status && status.textContent.includes('已保存') && document.querySelectorAll('#resume-preview .resume-emphasis').length >= 1);
+      }, null, { timeout: 10000 });
+
+      await page.reload({ waitUntil: 'load' });
+      await waitVisible(page, '[data-testid="resume-view"]', 15000);
+      await waitVisible(page, '[data-testid="resume-list"]', 15000);
+      await page.locator('[data-testid="resume-item"]', { hasText: '保守优化版' }).first().click();
+      await waitVisible(page, '[data-testid="resume-editor"]', 10000);
+      await page.waitForFunction(({ index, expected, title }) => {
+        const list = Array.from(document.querySelectorAll('textarea[data-bind="edit.item.bullets"]'));
+        const titleInput = document.querySelector('[data-testid="resume-basic-title"]');
+        const preview = document.querySelector('#resume-preview');
+        return Boolean(
+          list[index] && list[index].value.includes(expected)
+          && titleInput && titleInput.value === title
+          && preview && preview.querySelectorAll('.resume-emphasis').length >= 1
+          && !(preview.textContent || '').includes('[[')
+        );
+      }, { index: targetIndex, expected: marker, title: editedTitle }, { timeout: 15000 });
+
+      const reloadedTa = page.locator('textarea[data-bind="edit.item.bullets"]').nth(targetIndex);
+      const cancelSelection = await reloadedTa.evaluate((el) => {
+        const value = el.value;
+        const start = value.indexOf('[[');
+        if (start < 0) return null;
+        const innerStart = start + 2;
+        const innerEnd = value.indexOf(']]', innerStart);
+        if (innerEnd < 0) return null;
+        el.focus();
+        el.setSelectionRange(innerStart, innerEnd);
+        return { innerStart, innerEnd, text: value.slice(innerStart, innerEnd) };
+      });
+      assert.ok(cancelSelection && cancelSelection.text.length >= 2, '刷新后应能从 textarea 中选中已有重点内部文字');
+      const reloadedToggle = page.locator(`[data-testid="resume-emphasis-toggle"][data-emphasis-for="${taId}"]`);
+      assert.equal(await reloadedToggle.count(), 1, '刷新后「重点强调」按钮应仍关联原文本框');
+      await reloadedToggle.click();
+      await page.waitForFunction((index) => {
+        const list = Array.from(document.querySelectorAll('textarea[data-bind="edit.item.bullets"]'));
+        const preview = document.querySelector('#resume-preview');
+        return Boolean(list[index] && !list[index].value.includes('[[') && !list[index].value.includes(']]')
+          && preview && preview.querySelectorAll('.resume-emphasis').length === 0);
+      }, targetIndex, { timeout: 10000 });
+      const cancelStatus = await page.evaluate(() => ({
+        emphasis: document.querySelector('[data-testid="emphasis-status"]')?.textContent || '',
+        dirty: document.querySelector('[data-testid="resume-dirty-status"]')?.textContent || '',
+      }));
+      assert.ok(cancelStatus.emphasis.includes('已取消所选重点'), `取消重点后状态提示异常：${cancelStatus.emphasis}`);
+      assert.ok(cancelStatus.dirty.includes('有未保存修改'), '取消重点后应提示有未保存修改');
+      const saveCancelResp = waitResponse(page, 'PUT', /^\/api\/resumes\/[^/]+$/);
+      await page.locator('[data-testid="resume-save"]').click();
+      await waitResponseOk(saveCancelResp, '保存取消重点后的简历');
+      await page.waitForFunction(() => {
+        const status = document.querySelector('[data-testid="resume-dirty-status"]');
+        return Boolean(status && status.textContent.includes('已保存'));
+      }, null, { timeout: 10000 });
+      reporter.log(`  直接编辑/重点强调实测：textarea 标记 ${marker}，预览 .resume-emphasis 可见且无 [[ ]] 符号`);
+      assertNoNewErrors(errors, errStart, '直接编辑与重点强调');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2f. PDF 导出（真实打印媒体） ------------------------------ */
+    await scenario.step('简历页：PDF 导出为 A4 单页、含姓名文本并嵌入头像图片对象', async () => {
+      const errStart = errors.length;
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        return Boolean(img && img.complete && img.naturalWidth > 0);
+      }, null, { timeout: 10000 });
+      const printState = await page.evaluate(() => {
+        const root = document.getElementById('print-root');
+        const style = document.getElementById('print-page-style');
+        return {
+          hasPaper: Boolean(root && root.querySelector('.resume-paper')),
+          buttonCount: root ? root.querySelectorAll('.btn').length : -1,
+          target: root ? root.getAttribute('data-print-target') || '' : '',
+          pageStyle: style ? style.textContent || '' : '',
+          resumeBodyClass: document.body.classList.contains('print-target-resume'),
+        };
+      });
+      assert.ok(printState.hasPaper, '打印前应已在 #print-root 准备好简历纸张（不依赖 beforeprint）');
+      assert.equal(printState.buttonCount, 0, '打印区域不应包含按钮等交互控件');
+      assert.equal(printState.target, 'resume', '打印区域应标记为 resume');
+      assert.ok(/size:\s*A4/.test(printState.pageStyle) && /margin:\s*0/.test(printState.pageStyle), `应注入 A4 零边距 @page 规则，实际：${printState.pageStyle}`);
+      assert.ok(printState.resumeBodyClass, '打印时应标记 body.print-target-resume');
+
+      const pdfBuffer = Buffer.from(await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true }));
+      const pdfInfo = await inspectPdf(pdfBuffer);
+      reporter.log(`  PDF 实测：${pdfInfo.pages} 页，${pdfInfo.width}×${pdfInfo.height} pt，图片对象=${pdfInfo.hasImageObject}`);
+      assert.equal(pdfInfo.pages, 1, `简历 PDF 应为 1 页，实际 ${pdfInfo.pages} 页`);
+      assert.ok(pdfInfo.normalizedText.includes('上传测试用户'), `PDF 文本应包含姓名「上传测试用户」，实际片段：${pdfInfo.normalizedText.slice(0, 80)}`);
+      assert.ok(pdfInfo.hasImageObject, 'PDF 应包含嵌入的头像图片对象（/Subtype /Image 或 /XObject）');
+      assert.ok(pdfInfo.width > 590 && pdfInfo.width < 600, `PDF 页面宽度应为 A4（约 595pt），实际 ${pdfInfo.width}`);
+      assert.ok(pdfInfo.height > 838 && pdfInfo.height < 845, `PDF 页面高度应为 A4（约 842pt），实际 ${pdfInfo.height}`);
+      assertNoNewErrors(errors, errStart, '简历 PDF 导出');
     });
     if (scenario.failed) return;
 
@@ -635,6 +939,29 @@ async function runLocalScenario({ browser, reporter }) {
       await waitVisible(page, '[data-testid="job-item"]', 15000);
       const jobText = await page.locator('[data-testid="job-list"]').innerText();
       assert.ok(/示例未来科技/.test(jobText), `刷新后岗位应仍在，实际：${jobText.slice(0, 160)}`);
+
+      await page.locator('[data-testid="nav-resume"]').click();
+      await waitVisible(page, '[data-testid="resume-view"]', 15000);
+      await waitVisible(page, '[data-testid="profile-form"]', 15000);
+      await page.waitForFunction(() => {
+        const profileImg = document.querySelector('[data-testid="profile-photo-preview"]');
+        const previewImg = document.querySelector('#resume-preview .resume-photo');
+        const slider = document.querySelector('[data-testid="layout-font-size"]');
+        return Boolean(
+          profileImg && profileImg.src.startsWith('data:image/')
+          && previewImg && previewImg.src.startsWith('data:image/')
+          && slider && slider.value === '10.5'
+        );
+      }, null, { timeout: 10000 });
+      const optItem = page.locator('[data-testid="resume-item"]', { hasText: '保守优化版' }).first();
+      await optItem.click();
+      await waitVisible(page, '[data-testid="resume-editor"]', 10000);
+      await page.waitForFunction(() => {
+        const img = document.querySelector('#resume-preview .resume-photo');
+        const paper = document.querySelector('#resume-preview .resume-paper');
+        return Boolean(img && img.src.startsWith('data:image/') && paper && paper.style.getPropertyValue('--resume-font-size').trim() === '10.5pt');
+      }, null, { timeout: 10000 });
+      assert.equal(await page.locator('[data-testid="layout-font-size"]').inputValue(), '10.5', '刷新后优化简历应保留 10.5 字号');
       assertNoNewErrors(errors, errStart, '刷新持久化');
     });
     if (scenario.failed) return;

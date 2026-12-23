@@ -43,14 +43,17 @@ JobFlow/
 │   ├── index.html               # 外壳，相对路径加载 CSS 与 app.js
 │   ├── app.js                   # hash 路由、侧栏、模式横幅、视图挂载
 │   ├── styles.css               # 暖桃色系变量、布局、通用组件与打印样式
+│   ├── assets/
+│   │   └── profile-photo.svg    # 默认证件照占位剪影
 │   ├── lib/
 │   │   ├── dom.js               # $、$$、escapeHtml、el、日期格式化
 │   │   ├── ui.js                # toast、modal、confirmDialog、icons（内联 SVG）、spinner
 │   │   ├── store.js             # 全局状态、api()、refresh()、navigate()、演示模式检测
+│   │   ├── resume-layout.js     # 证件照校验、layout 规范化、旧版空格规范化与 [[重点]] 标记
 │   │   └── mock-backend.js      # 演示模式浏览器内模拟后端（localStorage 持久化）
 │   └── views/                   # 8 个视图 + 对应 CSS
 │       ├── dashboard.js
-│       ├── resume.js
+│       ├── resume.js / resume.css # 简历中心：证件照、排版设置、旧版 A4 预览与打印
 │       ├── jobs.js / jobs.css
 │       ├── applications.js / applications.css
 │       ├── interview.js / interview.css
@@ -82,7 +85,7 @@ JobFlow/
 
 | 实体 | 关键字段 | 说明 |
 |---|---|---|
-| **Profile** | `basic{name,title,email,phone,location,summary}`、`skills[]`、`items[]` | 经历条目 `type` 为 `education / experience / project`，含 `title, org, role, start, end, bullets[], tags[]` |
+| **Profile** | `basic{name,title,email,phone,location,summary,photo}`、`layout{fontSize,lineHeight,marginMm}`、`skills[]`、`items[]` | `basic.photo` 为证件照 data URL（仅接受 `data:image/(png\|jpeg\|jpg\|webp);base64,...` 且长度 ≤ 600000 字符，非法/超长值会被清空；移除时前端显式提交空串）；`layout` 默认 `{fontSize:9.5, lineHeight:1.35, marginMm:10}`（字号 9–13、行距 1–1.8、页边距 8–25，越界钳制）；经历条目 `type` 为 `education / experience / project`，含 `title, org, role, start, end, bullets[], tags[]` |
 | **Resume** | `id, name, kind(master/tailored/optimized), jobId, content(Profile), changes[], note, createdAt, updatedAt` | `changes` 记录优化/定制前后的修改与原因；`tailored` 绑定岗位，`optimized` 为保守/策略优化版 |
 | **Job** | `id, title, company, location, salary, jdText, url, source, priority, parsed{keywords,responsibilities,requirements,skills}, analysis, tailoredResumeId, greeting, createdAt, updatedAt` | `analysis` 为 `{score,matched,gaps,suggestions,summary,updatedAt}`；`greeting` 为 `{text,tips,updatedAt}` |
 | **Application** | `id, jobId, stage, resumeId, resumeSnapshot, notes, events[], interviews[], createdAt, updatedAt` | `stage ∈ todo/contacted/resume_sent/interviewing/offer/rejected`；进入 `resume_sent` 时锁定 `resumeSnapshot`（简历内容深拷贝，不可变）；`events` 记录 `created/stage/interview/note` |
@@ -92,6 +95,8 @@ JobFlow/
 
 ### 关键业务规则
 
+- **证件照与版式（photo / layout）**：`PUT /api/profile`、`POST/PUT /api/resumes`、简历 optimize/tailor、投递与面试快照、数据导出/导入均保留 `basic.photo` 与 `layout`；AI 请求前会剥离头像 data URL，返回时恢复源 `photo/layout`，模型不会收到或改写证件照与版式；新版本/优化版/定制版缺 photo/layout 时回退源资料。
+- **演示模式一致性**：`web/lib/mock-backend.js` 的 `normalizeProfile`、`emptyProfile`、`resume.optimize`、`resume.tailor`、导出/导入与内置种子数据同样保留/补齐 `photo` 与 `layout`；演示站上传头像写入 `localStorage['jobflow-demo-v2']`，刷新保留、设置页重置恢复示例头像。
 - **投递快照**：`POST /api/applications/:id/stage` 推进到 `resume_sent` 时读取当时的简历并深拷贝为 `resumeSnapshot`；之后修改原简历不影响快照。若没有可用 `resumeId`，返回 400 `RESUME_REQUIRED`。重复提交同一 stage 幂等。
 - **面试轮次**：`POST /api/applications/:id/interviews` 在当前阶段为 `todo/contacted/resume_sent` 时自动推进到 `interviewing` 并记录 stage 事件。
 - **漏斗口径**：`ever` 按「曾到达该阶段」去重（`offer` 视为到达过 `interviewing`；`rejected` 只统计当前为 rejected）；`current` 只按当前阶段分桶。
@@ -191,9 +196,11 @@ mock 实现按领域拆分在 `packages/ai/mock/resume.mjs`、`jobs.mjs`、`inte
 - **入口**：`web/index.html` 用相对路径加载 `styles.css`、各视图 CSS 与 `app.js`（`type="module"`）；`docs/index.html` 由 `build-demo.mjs` 复制并注入 `<script src="./demo-flag.js"></script>`，因此兼容 GitHub Pages 子路径。
 - **路由**：`web/app.js` 使用 hash 路由：`#/dashboard | #/resume | #/jobs | #/applications | #/interview | #/review | #/analytics | #/settings`，支持 `?id=` 作为 `ctx.params`；默认 `#/dashboard`。左侧固定导航 8 项（移动端抽屉），顶部根据模式显示 `ai-mode-banner`。
 - **视图契约**：每个视图 `export default { id, title, icon, async mount(container, ctx), unmount?() }`；`ctx` 提供 `api(method, path, body)`、`getState()`、`refresh()`、`navigate(hash)`、`toast`、`modal`、`confirm`、`params`、`isDemo`、`icons`。
-- **状态层**：`web/lib/store.js` 负责 `init()/refresh()`、演示模式检测（`window.__JOBFLOW_DEMO__ === true`）。本地模式请求相对路径 `api/...`；演示模式把请求交给 `web/lib/mock-backend.js`，在浏览器内完整模拟所有端点并持久化到 `localStorage['jobflow-demo-v2']`，不发起任何网络请求。
+- **状态层**：`web/lib/store.js` 负责 `init()/refresh()`、演示模式检测（`window.__JOBFLOW_DEMO__ === true`），并在 `normalizeState` 中保留 `profile.basic.photo` 与 `profile.layout`，避免刷新后丢失头像/版式。本地模式请求相对路径 `api/...`；演示模式把请求交给 `web/lib/mock-backend.js`，在浏览器内完整模拟所有端点并持久化到 `localStorage['jobflow-demo-v2']`，不发起任何网络请求。
 - **UI 与可访问性**：`web/lib/ui.js` 提供 `toast/modal/confirmDialog/icons/spinner`；图标全部为内联 SVG；表单使用 `<label>` 与 `aria-label`；关键控件带 `data-testid` 供 E2E 定位；`@media print` 只输出简历预览/报告区域。
-- **样式**：`styles.css` 在 `:root` 定义暖桃色系变量与通用 class（`.card`、`.btn`、`.badge`、`.input`、`.grid` 等），各视图 CSS 补充领域样式；无 CDN、无外链字体。
+- **样式与旧版简历排版**：`styles.css` 在 `:root` 定义暖桃色系变量与通用 class（`.card`、`.btn`、`.badge`、`.input`、`.grid` 等），各视图 CSS 补充领域样式；`views/resume.css` 实现证件照区块、排版设置、旧版工作台风格的 A4 纸张（`--resume-font-size` / `--resume-line-height` / `--resume-margin`、彩色姓名区、联系方式行、章节图标与双线、三栏经历条目）以及窄屏缩放与打印规则；无 CDN、无外链字体。
+- **简历编辑与重点强调**：`resume.js` 的编辑器覆盖简历名称、基本信息（姓名/方向/邮箱/手机/所在地）、摘要、技能与经历条目的全部文本字段，输入即更新 `editorDraft` 并重绘预览；顶部 `resume-dirty-status` 通过基线快照比较显示「有未保存修改 / 已保存」。摘要与要点 textarea 旁提供 `resume-emphasis-toggle`（`data-emphasis-for` 关联文本框），行为移植旧工作台 `toggleEmphasis`：选中同一行普通文字包成 `[[...]]`，选区已在标记内则取消，空选区/跨行/相交标记不改动并在 `emphasis-status` 提示；保存后标记随 `normalizeProfile`/mock 规范化保留。
+- **简历预览与打印流程**：`resume.js` 的 `previewPaperHtml(content, fallbackProfile)` 生成旧版模板 DOM，头像按「当前简历 content → 经历库 profile → `./assets/profile-photo.svg`」回退；`[[...]]` 与「标签：内容」均在转义后渲染为 `<strong class="resume-emphasis metric">`（强调色加粗 + 下划线）与 `<strong class="resume-label">` + `<span>`，不显示标记符号且防 XSS。纸张固定 210mm×297mm、`overflow:hidden`，通过 `scrollHeight > clientHeight + 2` 计算单页状态；预览用 `transform: scale(k)` 适配容器宽度且不撑破 375px 页面。每次预览渲染后向 `app.js` 派发 `jobflow:prepare-print`，把 `#resume-preview` 克隆到 `#print-root`（移除 id/testid、不包含按钮），并注入 `@page { size: A4; margin: 0 }` 动态样式；因此真实 `window.print()`（`beforeprint`）与 Playwright `page.pdf()` 都能只输出固定 A4 单页简历，头像以图片对象嵌入 PDF。其他视图的报告/复盘打印仍使用 `styles.css` 的默认 `@page { margin: 12mm }`，不受影响。
 
 ---
 

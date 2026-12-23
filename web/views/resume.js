@@ -1,6 +1,18 @@
 // JobFlow — 简历中心：个人经历库、导入解析、简历版本、编辑、A4 预览与 AI 优化
 import { escapeHtml, fmtDate, formatRelative } from '../lib/dom.js';
 import { spinner } from '../lib/ui.js';
+import {
+  DEFAULT_LAYOUT,
+  DEFAULT_PROFILE_PHOTO,
+  LAYOUT_LIMITS,
+  PHOTO_MAX_DATA_URL_LENGTH,
+  PHOTO_MAX_BYTES,
+  PHOTO_TYPES,
+  normalizeLayout,
+  normalizeMarkedResumeText,
+  normalizePhoto,
+  normalizeResumeSpacing,
+} from '../lib/resume-layout.js';
 
 const KIND_LABELS = { master: '主简历', optimized: '优化版', tailored: '定制版' };
 const KIND_BADGE = { master: 'primary', optimized: 'success', tailored: 'info' };
@@ -47,6 +59,7 @@ function normalizeClientProfile(input) {
   for (const k of ['name', 'title', 'email', 'phone', 'location', 'summary']) {
     basic[k] = b[k] === undefined || b[k] === null ? '' : String(b[k]);
   }
+  basic.photo = normalizePhoto(b.photo);
   const skills = Array.isArray(p.skills) ? p.skills.map(String).map((s) => s.trim()).filter(Boolean) : splitList(p.skills);
   const arr = Array.isArray(p.items) ? p.items : [];
   const items = arr.filter((it) => it && typeof it === 'object').map((it) => ({
@@ -60,7 +73,7 @@ function normalizeClientProfile(input) {
     bullets: Array.isArray(it.bullets) ? it.bullets.map(String).map((s) => s.trim()).filter(Boolean) : splitLines(it.bullets),
     tags: Array.isArray(it.tags) ? it.tags.map(String).map((s) => s.trim()).filter(Boolean) : splitList(it.tags),
   }));
-  return { basic, skills, items };
+  return { basic, skills, items, layout: normalizeLayout(p.layout) };
 }
 
 function sectionLabel(section) {
@@ -83,19 +96,212 @@ function readFileAsDataUrl(file) {
   });
 }
 
+function photoFileAllowed(file) {
+  const type = String((file && file.type) || '').toLowerCase();
+  if (type) return PHOTO_TYPES.includes(type);
+  return /\.(png|jpe?g|webp)$/i.test(String((file && file.name) || ''));
+}
+
+/** 校验 + 压缩证件照：居中裁切为 4:5，最大 480×600，输出 JPEG（质量 0.85）data URL */
+function compressPhotoFile(file) {
+  if (!file) return Promise.reject(new Error('请选择证件照文件'));
+  if (file.size > PHOTO_MAX_BYTES) return Promise.reject(new Error('证件照文件过大（超过 2MB），请压缩后重新选择'));
+  if (!photoFileAllowed(file)) return Promise.reject(new Error('仅支持 JPG / PNG / WebP 格式的证件照'));
+  return readFileAsDataUrl(file).then((dataUrl) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const nw = img.naturalWidth || img.width;
+        const nh = img.naturalHeight || img.height;
+        if (!nw || !nh) {
+          reject(new Error('图片尺寸无效，请更换图片'));
+          return;
+        }
+        const ratio = 4 / 5;
+        let sx = 0;
+        let sy = 0;
+        let sw = nw;
+        let sh = nh;
+        if (nw / nh > ratio) {
+          sw = nh * ratio;
+          sx = (nw - sw) / 2;
+        } else {
+          sh = nw / ratio;
+          sy = (nh - sh) / 2;
+        }
+        const maxW = 480;
+        const maxH = 600;
+        let outW = Math.min(maxW, Math.max(1, Math.round(sw)));
+        let outH = Math.round(outW * (maxH / maxW));
+        if (outH > maxH) {
+          outH = maxH;
+          outW = Math.round(outH * (maxW / maxH));
+        }
+        if (outH < 1) outH = 1;
+        if (outW < 1) outW = 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const c2d = canvas.getContext('2d');
+        if (!c2d) {
+          reject(new Error('当前浏览器不支持图片处理'));
+          return;
+        }
+        c2d.fillStyle = '#fffdfa';
+        c2d.fillRect(0, 0, outW, outH);
+        c2d.drawImage(img, sx, sy, sw, sh, 0, 0, outW, outH);
+        const tryEncode = (w, h) => {
+          const c = w === outW && h === outH ? canvas : document.createElement('canvas');
+          if (c !== canvas) {
+            c.width = w;
+            c.height = h;
+            const cx = c.getContext('2d');
+            if (!cx) return '';
+            cx.fillStyle = '#fffdfa';
+            cx.fillRect(0, 0, w, h);
+            cx.drawImage(canvas, 0, 0, w, h);
+          }
+          for (const quality of [0.85, 0.72, 0.58, 0.45]) {
+            const encoded = c.toDataURL('image/jpeg', quality);
+            if (encoded.length <= PHOTO_MAX_DATA_URL_LENGTH && normalizePhoto(encoded)) return encoded;
+          }
+          return '';
+        };
+        let out = tryEncode(outW, outH);
+        for (const factor of [0.8, 0.65, 0.5, 0.35]) {
+          if (out) break;
+          const w = Math.max(1, Math.round(outW * factor));
+          const h = Math.max(1, Math.round(outH * factor));
+          out = tryEncode(w, h);
+        }
+        if (!out) {
+          reject(new Error('证件照文件过大，压缩后仍超过大小限制，请选择更小的图片'));
+          return;
+        }
+        resolve(out);
+      } catch {
+        reject(new Error('证件照处理失败，请更换图片'));
+      }
+    };
+    img.onerror = () => reject(new Error('无法读取该图片，请选择有效的 JPG / PNG / WebP 文件'));
+    img.src = dataUrl;
+  }));
+}
+
 /* ------------------------------------------------------------------ */
 /* 预览 HTML                                                           */
 /* ------------------------------------------------------------------ */
-function previewPaperHtml(content) {
+const RESUME_ICONS = {
+  strengths: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 9 10-5 10 5-10 5L2 9Z M5 11v5c4 3 10 3 14 0v-5 M22 9v6"/></svg>',
+  work: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="1"/><path d="M8 8V5h8v3M3 13h18M11 12v3h2v-3"/></svg>',
+  projects: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="8" width="18" height="12" rx="1"/><path d="M8 8V5h8v3M3 13h18M11 12v3h2v-3"/></svg>',
+  education: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 8h8M8 12h8M8 16h6"/></svg>',
+  skills: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="1"/><path d="M8 8h8M8 12h8M8 16h6"/></svg>',
+};
+
+function markedInlineHtml(value) {
+  const source = normalizeMarkedResumeText(value);
+  let html = '';
+  let cursor = 0;
+  const re = /\[\[([^\]\n]+)\]\]/g;
+  let match;
+  while ((match = re.exec(source))) {
+    html += escapeHtml(source.slice(cursor, match.index));
+    const inner = normalizeResumeSpacing(match[1]);
+    if (inner.trim()) html += `<strong class="resume-emphasis metric">${escapeHtml(inner)}</strong>`;
+    cursor = match.index + match[0].length;
+  }
+  html += escapeHtml(source.slice(cursor));
+  return html;
+}
+
+function renderResumeLine(value) {
+  const normalized = normalizeMarkedResumeText(value);
+  const match = normalized.match(/^(.{1,28}?)[：:]\s*(.+)$/);
+  if (match && !/^https?:\/\//i.test(normalized) && !/\[\[|\]\]/.test(match[1])) {
+    return `<strong class="resume-label">${escapeHtml(normalizeResumeSpacing(match[1]))}</strong><span>${markedInlineHtml(match[2])}</span>`;
+  }
+  return markedInlineHtml(normalized);
+}
+
+function combineLabels(...values) {
+  const out = [];
+  for (const raw of values) {
+    const s = normalizeResumeSpacing(raw || '').trim();
+    if (!s) continue;
+    const idx = out.findIndex((x) => x === s || x.includes(s) || s.includes(x));
+    if (idx === -1) {
+      out.push(s);
+    } else if (s.length > out[idx].length) {
+      out[idx] = s;
+    }
+  }
+  return out.join(' · ');
+}
+
+function resumeEntryHtml(item) {
+  const start = normalizeResumeSpacing(item.start || '').trim();
+  const end = normalizeResumeSpacing(item.end || '').trim();
+  const period = start && end ? `${start} – ${end}` : (start || end);
+  const org = normalizeResumeSpacing(item.org || '').trim();
+  const title = normalizeResumeSpacing(item.title || '').trim();
+  const role = normalizeResumeSpacing(item.role || '').trim();
+  let main = '';
+  let aside = '';
+  let extra = '';
+  if (item.type === 'education') {
+    main = org || title;
+    aside = combineLabels(role, title);
+  } else if (item.type === 'project') {
+    main = title || org;
+    aside = combineLabels(role, org && org !== main ? org : '');
+  } else {
+    main = org || title;
+    aside = role || title;
+    if (role && title && !role.includes(title) && !title.includes(role)) extra = title;
+  }
+  if (aside === main) aside = '';
+  const bullets = [];
+  for (const b of item.bullets || []) {
+    for (const line of String(b === undefined || b === null ? '' : b).split(/\r?\n/)) {
+      const t = line.trim();
+      if (t) bullets.push(t);
+    }
+  }
+  return `<div class="resume-entry">
+    <div class="resume-entry-heading">
+      <span>${escapeHtml(period)}</span>
+      <strong>${escapeHtml(main || ITEM_TYPE_FULL[item.type] || '经历')}${extra ? ` <small class="resume-entry-extra">${escapeHtml(extra)}</small>` : ''}</strong>
+      <em>${escapeHtml(aside)}</em>
+    </div>
+    ${bullets.length ? `<ul>${bullets.map((line) => `<li>${renderResumeLine(line)}</li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+
+function resumeSectionHtml(iconKey, title, contentHtml) {
+  if (!contentHtml) return '';
+  return `<section class="resume-section">
+    <div class="resume-section-title">
+      <span class="section-icon" aria-hidden="true">${RESUME_ICONS[iconKey] || RESUME_ICONS.strengths}</span>
+      <h3>${escapeHtml(title)}</h3>
+      <span class="section-rule section-rule-right" aria-hidden="true"></span>
+    </div>
+    <div class="resume-section-content">${contentHtml}</div>
+  </section>`;
+}
+
+function previewPaperHtml(content, fallbackProfile) {
   const c = normalizeClientProfileLoose(content);
   const b = c.basic;
   const contact = [b.phone, b.email, b.location].filter(Boolean);
   const skills = c.skills;
   const items = c.items;
   const empty = !b.name && !b.title && !b.summary && !skills.length && !items.length && !contact.length;
+  const layout = normalizeLayout(c.layout);
+  const style = `--resume-font-size:${layout.fontSize}pt;--resume-line-height:${layout.lineHeight};--resume-margin:${layout.marginMm}mm;`;
 
   if (empty) {
-    return `<div class="resume-paper resume-paper-empty">
+    return `<div class="resume-paper resume-paper-empty" style="${style}">
       <div class="empty">
         <p>简历预览为空</p>
         <p class="muted">填写个人经历库，或新建 / 选择一份简历版本后，这里会实时生成 A4 预览。</p>
@@ -103,38 +309,56 @@ function previewPaperHtml(content) {
     </div>`;
   }
 
-  // 按类型分组展示：教育 / 工作 / 项目 分开小标题更清晰
+  const fallbackPhoto = normalizePhoto(fallbackProfile && fallbackProfile.basic && fallbackProfile.basic.photo);
+  const photo = normalizePhoto(b.photo) || fallbackPhoto || DEFAULT_PROFILE_PHOTO;
+  const contacts = [
+    ['▣', '联系电话：', normalizeResumeSpacing(b.phone || '').trim()],
+    ['✉', '电子邮箱：', normalizeResumeSpacing(b.email || '').trim()],
+    ['⌖', '所在地：', normalizeResumeSpacing(b.location || '').trim()],
+  ].filter(([, , value]) => value);
+  const contactHtml = contacts.length
+    ? `<div class="resume-contact">${contacts.map(([icon, label, value]) => `<span><i>${icon}</i>${escapeHtml(label)}${escapeHtml(value)}</span>`).join('')}</div>`
+    : '';
+
+  const summaryLines = [];
+  for (const line of String(b.summary || '').split(/\r?\n/)) {
+    const t = normalizeResumeSpacing(line).trim();
+    if (t) summaryLines.push(t);
+  }
+  const summaryHtml = summaryLines.length
+    ? resumeSectionHtml('strengths', '个人简介', summaryLines.map((line) => `<div class="resume-summary-line"><span>${markedInlineHtml(line)}</span></div>`).join(''))
+    : '';
+
+  const cleanSkills = skills.map((s) => normalizeResumeSpacing(s).trim()).filter(Boolean);
+  const skillsHtml = cleanSkills.length
+    ? resumeSectionHtml('skills', '专业技能', `<div class="resume-skill-line"><strong>技能清单</strong><span class="resume-skill-tags">${cleanSkills.map((s) => `<span class="resume-skill-tag">${escapeHtml(s)}</span>`).join('')}</span></div>`)
+    : '';
+
   const groups = [
-    { type: 'education', label: '教育背景' },
-    { type: 'experience', label: '工作 / 实习经历' },
-    { type: 'project', label: '项目经历' },
+    { type: 'education', title: '教育背景', icon: 'education' },
+    { type: 'experience', title: '工作 / 实习经历', icon: 'work' },
+    { type: 'project', title: '项目经历', icon: 'projects' },
   ];
-  const groupedHtml = groups.map((g) => {
+  const groupsHtml = groups.map((g) => {
     const list = items.filter((it) => it.type === g.type);
     if (!list.length) return '';
-    return `<div class="paper-group"><h4 class="paper-group-title">${g.label}</h4>${list.map((it) => {
-      const heading = [it.title, it.org].filter(Boolean).join(' · ');
-      const period = [it.start, it.end].filter(Boolean).join(' – ');
-      const meta = [it.role, period].filter(Boolean).join(' · ');
-      return `<div class="paper-item">
-        <div class="paper-item-head">
-          <span class="paper-item-title">${escapeHtml(heading || ITEM_TYPE_FULL[it.type] || '经历')}</span>
-          ${meta ? `<span class="paper-item-meta">${escapeHtml(meta)}</span>` : ''}
-        </div>
-        ${(it.bullets || []).length ? `<ul class="paper-bullets">${it.bullets.map((bl) => `<li>${escapeHtml(bl)}</li>`).join('')}</ul>` : ''}
-      </div>`;
-    }).join('')}</div>`;
+    return resumeSectionHtml(g.icon, g.title, list.map((it) => resumeEntryHtml(it)).join(''));
   }).join('');
 
-  return `<div class="resume-paper">
-    <header class="paper-head">
-      <h2 class="paper-name">${escapeHtml(b.name || '你的姓名')}</h2>
-      ${b.title ? `<p class="paper-title">${escapeHtml(b.title)}</p>` : ''}
-      ${contact.length ? `<p class="paper-contact">${contact.map((x) => `<span>${escapeHtml(x)}</span>`).join('<span class="paper-dot" aria-hidden="true">·</span>')}</p>` : ''}
+  return `<div class="resume-paper" style="${style}">
+    <header class="resume-header">
+      <div class="name-panel">
+        <h1>${escapeHtml(normalizeResumeSpacing(b.name || '你的姓名'))}</h1>
+        ${b.title ? `<p>${escapeHtml(normalizeResumeSpacing(b.title))}</p>` : ''}
+      </div>
+      <div class="header-assets">
+        <div class="resume-photo-frame"><img class="resume-photo" src="${escapeHtml(photo)}" alt="个人证件照"></div>
+      </div>
     </header>
-    ${b.summary ? `<section class="paper-section"><h3 class="paper-section-title">个人简介</h3><p class="paper-summary">${escapeHtml(b.summary)}</p></section>` : ''}
-    ${skills.length ? `<section class="paper-section"><h3 class="paper-section-title">专业技能</h3><div class="paper-skills">${skills.map((s) => `<span class="paper-skill">${escapeHtml(s)}</span>`).join('')}</div></section>` : ''}
-    ${groupedHtml ? `<section class="paper-section">${groupedHtml}</section>` : ''}
+    ${contactHtml}
+    ${summaryHtml}
+    ${skillsHtml}
+    ${groupsHtml}
   </div>`;
 }
 
@@ -145,6 +369,7 @@ function normalizeClientProfileLoose(input) {
   for (const k of ['name', 'title', 'email', 'phone', 'location', 'summary']) {
     basic[k] = b[k] === undefined || b[k] === null ? '' : String(b[k]);
   }
+  basic.photo = normalizePhoto(b.photo);
   return {
     basic,
     skills: (Array.isArray(p.skills) ? p.skills : splitList(p.skills)).map(String).map((s) => s.trim()).filter(Boolean),
@@ -158,6 +383,7 @@ function normalizeClientProfileLoose(input) {
       bullets: Array.isArray(it.bullets) ? it.bullets.map(String).filter((s) => s.trim()) : splitLines(it.bullets),
       tags: Array.isArray(it.tags) ? it.tags.map(String) : splitList(it.tags),
     })),
+    layout: normalizeLayout(p.layout),
   };
 }
 
@@ -184,6 +410,9 @@ export default {
     let optimizeBusy = false;
     let uploadBusy = false;
     let pasteBusy = false;
+    let photoBusy = false;
+    let layoutRaf = 0;
+    let editorBaseline = null;
 
     // 从 ?id= 参数打开指定简历
     const paramId = ctx.params && ctx.params.get ? ctx.params.get('id') : null;
@@ -202,6 +431,245 @@ export default {
     const getJobs = () => (ctx.getState() && ctx.getState().jobs) || [];
     const getSelectedResume = () => getResumes().find((r) => r.id === selectedId) || null;
 
+    /* ------------------------- 证件照 / 排版辅助 ------------------------- */
+    function profilePhotoBlockHtml() {
+      const photo = normalizePhoto(draft.basic && draft.basic.photo);
+      const has = Boolean(photo);
+      return `<div class="photo-field" data-testid="profile-photo-block">
+        <div class="photo-thumb-wrap">
+          <img class="photo-thumb" data-testid="profile-photo-preview" src="${escapeHtml(photo || DEFAULT_PROFILE_PHOTO)}" alt="证件照预览">
+        </div>
+        <div class="photo-meta">
+          <h4 class="form-section-title">证件照</h4>
+          <p class="muted photo-hint">建议 1 寸/2 寸证件照，JPG/PNG/WebP，≤2MB；仅保存在本机</p>
+          <div class="photo-actions">
+            <button type="button" class="btn btn-ghost btn-sm" data-action="profile-photo-upload" data-testid="profile-photo-upload">${icons.upload} ${has ? '更换证件照' : '上传证件照'}</button>
+            <button type="button" class="btn btn-ghost btn-sm" data-action="profile-photo-remove" data-testid="profile-photo-remove" ${has ? '' : 'hidden'}>移除</button>
+          </div>
+          <input type="file" accept="image/png,image/jpeg,image/webp" data-testid="profile-photo-file" aria-label="选择证件照文件" hidden>
+        </div>
+      </div>`;
+    }
+
+    function editorPhotoBlockHtml() {
+      const explicit = normalizePhoto(editorDraft && editorDraft.basic && editorDraft.basic.photo);
+      const fallback = normalizePhoto(draft.basic && draft.basic.photo);
+      const src = explicit || fallback || DEFAULT_PROFILE_PHOTO;
+      const has = Boolean(explicit);
+      return `<div class="form-section">
+        <h4 class="form-section-title">证件照（当前简历版本）</h4>
+        <div class="photo-field" data-testid="resume-photo-block">
+          <div class="photo-thumb-wrap">
+            <img class="photo-thumb" data-testid="resume-photo-preview" src="${escapeHtml(src)}" alt="简历证件照预览">
+          </div>
+          <div class="photo-meta">
+            <p class="muted photo-hint">上传后仅保存在该简历版本；不单独上传时预览默认沿用个人经历库证件照。建议 1 寸/2 寸证件照，JPG/PNG/WebP，≤2MB。</p>
+            <div class="photo-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-action="resume-photo-upload" data-testid="resume-photo-upload">${icons.upload} ${has ? '更换证件照' : '上传证件照'}</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-action="resume-photo-remove" data-testid="resume-photo-remove" ${has ? '' : 'hidden'}>移除</button>
+            </div>
+            <input type="file" accept="image/png,image/jpeg,image/webp" data-testid="resume-photo-file" aria-label="选择简历证件照文件" hidden>
+          </div>
+        </div>
+      </div>`;
+    }
+
+    function syncProfilePhotoUi() {
+      const photo = normalizePhoto(draft.basic && draft.basic.photo);
+      const has = Boolean(photo);
+      const img = q('[data-testid="profile-photo-preview"]');
+      const removeBtn = q('[data-testid="profile-photo-remove"]');
+      const uploadBtn = q('[data-testid="profile-photo-upload"]');
+      if (img) img.src = photo || DEFAULT_PROFILE_PHOTO;
+      if (removeBtn) removeBtn.hidden = !has;
+      if (uploadBtn) uploadBtn.innerHTML = `${icons.upload} ${has ? '更换证件照' : '上传证件照'}`;
+    }
+
+    function syncEditorPhotoUi() {
+      if (!editorDraft) return;
+      const explicit = normalizePhoto(editorDraft.basic && editorDraft.basic.photo);
+      const fallback = normalizePhoto(draft.basic && draft.basic.photo);
+      const has = Boolean(explicit);
+      const img = q('[data-testid="resume-photo-preview"]');
+      const removeBtn = q('[data-testid="resume-photo-remove"]');
+      const uploadBtn = q('[data-testid="resume-photo-upload"]');
+      if (img) img.src = explicit || fallback || DEFAULT_PROFILE_PHOTO;
+      if (removeBtn) removeBtn.hidden = !has;
+      if (uploadBtn) uploadBtn.innerHTML = `${icons.upload} ${has ? '更换证件照' : '上传证件照'}`;
+    }
+
+    async function handlePhotoFile(file, scope) {
+      if (!file || photoBusy) return;
+      photoBusy = true;
+      try {
+        const dataUrl = await compressPhotoFile(file);
+        if (scope === 'editor') {
+          if (!editorDraft) return;
+          editorDraft.basic.photo = dataUrl;
+          syncEditorPhotoUi();
+        } else {
+          draft.basic.photo = dataUrl;
+          syncProfilePhotoUi();
+        }
+        updatePreview();
+        toast('证件照已更新，保存后生效', 'success');
+      } catch (err) {
+        toast((err && err.message) || '证件照处理失败，请更换图片', 'error');
+      } finally {
+        photoBusy = false;
+        const input = q(scope === 'editor' ? '[data-testid="resume-photo-file"]' : '[data-testid="profile-photo-file"]');
+        if (input) input.value = '';
+      }
+    }
+
+    function removePhoto(scope) {
+      if (scope === 'editor') {
+        if (!editorDraft) return;
+        editorDraft.basic.photo = '';
+        syncEditorPhotoUi();
+      } else {
+        draft.basic.photo = '';
+        syncProfilePhotoUi();
+      }
+      updatePreview();
+    }
+
+    function currentLayoutTarget() {
+      return editorDraft || draft;
+    }
+
+    function getTargetLayout() {
+      const target = currentLayoutTarget();
+      target.layout = normalizeLayout(target.layout);
+      return target.layout;
+    }
+
+    function syncLayoutControls() {
+      const l = getTargetLayout();
+      const mapping = [
+        ['fontSize', '[data-testid="layout-font-size"]', '[data-testid="layout-font-size-value"]'],
+        ['lineHeight', '[data-testid="layout-line-height"]', '[data-testid="layout-line-height-value"]'],
+        ['marginMm', '[data-testid="layout-margin"]', '[data-testid="layout-margin-value"]'],
+      ];
+      for (const [key, inputSel, valueSel] of mapping) {
+        const input = q(inputSel);
+        const valueEl = q(valueSel);
+        if (input) input.value = String(l[key]);
+        if (valueEl) valueEl.textContent = String(l[key]);
+      }
+    }
+
+    function applyLayoutChange(key, rawValue) {
+      const limits = LAYOUT_LIMITS[key];
+      if (!limits) return;
+      const target = currentLayoutTarget();
+      const next = normalizeLayout({ ...normalizeLayout(target.layout), [key]: Number(rawValue) });
+      target.layout = next;
+      const idSuffix = key === 'fontSize' ? 'font-size' : key === 'lineHeight' ? 'line-height' : 'margin';
+      const valueEl = q(`[data-testid="layout-${idSuffix}-value"]`);
+      if (valueEl) valueEl.textContent = String(next[key]);
+      const input = q(`[data-testid="layout-${idSuffix}"]`);
+      if (input) input.value = String(next[key]);
+      updatePreview();
+    }
+
+    function resetLayout() {
+      const target = currentLayoutTarget();
+      target.layout = { ...DEFAULT_LAYOUT };
+      syncLayoutControls();
+      updatePreview();
+    }
+
+    /* ------------------------- 编辑器状态 / 重点强调 ------------------------- */
+    function editorSnapshot() {
+      if (!editorDraft) return '';
+      return JSON.stringify({
+        name: String(editorName || ''),
+        content: normalizeClientProfile(editorDraft),
+      });
+    }
+
+    function updateEditorDirtyStatus() {
+      const el = q('[data-testid="resume-dirty-status"]');
+      if (!el) return;
+      if (!editorDraft) {
+        el.textContent = '已保存';
+        el.classList.remove('is-dirty');
+        el.dataset.dirty = 'false';
+        return;
+      }
+      const dirty = editorBaseline !== null && editorSnapshot() !== editorBaseline;
+      el.textContent = dirty ? '有未保存修改' : '已保存';
+      el.classList.toggle('is-dirty', dirty);
+      el.dataset.dirty = dirty ? 'true' : 'false';
+    }
+
+    function setEditorBaseline() {
+      editorBaseline = editorDraft ? editorSnapshot() : null;
+      updateEditorDirtyStatus();
+    }
+
+    function setEmphasisStatus(message, isError = false) {
+      const el = q('[data-testid="emphasis-status"]');
+      if (el) {
+        el.textContent = message;
+        el.classList.toggle('is-error', Boolean(isError));
+      }
+    }
+
+    function toggleEmphasis(button) {
+      if (!editorDraft || !button) return;
+      const targetId = button.getAttribute('data-emphasis-for') || '';
+      const textarea = targetId ? container.querySelector(`#${targetId}`) : null;
+      if (!textarea) {
+        setEmphasisStatus('未找到要强调的文本框。', true);
+        return;
+      }
+      const text = textarea.value;
+      const start = Number.isFinite(textarea.selectionStart) ? textarea.selectionStart : 0;
+      const end = Number.isFinite(textarea.selectionEnd) ? textarea.selectionEnd : 0;
+      const ranges = [...text.matchAll(/\[\[([^\]\n]+)\]\]/g)].map((match) => ({
+        fullStart: match.index,
+        fullEnd: match.index + match[0].length,
+        innerStart: match.index + 2,
+        innerEnd: match.index + match[0].length - 2,
+      }));
+      const active = ranges.find((range) => start >= range.fullStart && end <= range.fullEnd);
+      let nextStart = start;
+      let nextEnd = end;
+      let nextValue;
+      let statusMsg;
+      if (active) {
+        nextValue = text.slice(0, active.fullStart) + text.slice(active.innerStart, active.innerEnd) + text.slice(active.fullEnd);
+        nextStart = active.fullStart;
+        nextEnd = active.fullEnd - 4;
+        statusMsg = '已取消所选重点的加粗＋下划线。';
+      } else {
+        if (start === end) {
+          setEmphasisStatus('请先在摘要或要点中选中要强调的文字。', true);
+          try { textarea.focus(); } catch { /* ignore */ }
+          return;
+        }
+        const selected = text.slice(start, end);
+        if (selected.includes('\n') || selected.includes('[[') || selected.includes(']]') || !selected.trim() || ranges.some((range) => start < range.fullEnd && end > range.fullStart)) {
+          setEmphasisStatus('请只选中同一行内的一段普通文字，或点进已有重点后取消。', true);
+          try { textarea.focus(); } catch { /* ignore */ }
+          return;
+        }
+        nextValue = text.slice(0, start) + '[[' + selected + ']]' + text.slice(end);
+        nextStart = start + 2;
+        nextEnd = end + 2;
+        statusMsg = '已将所选文字设为加粗＋下划线。';
+      }
+      textarea.value = nextValue;
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      setEmphasisStatus(statusMsg, false);
+      try {
+        textarea.focus();
+        textarea.setSelectionRange(nextStart, nextEnd);
+      } catch { /* ignore */ }
+    }
+
     /* ------------------------- 经历库 HTML ------------------------- */
     function basicFieldsHtml() {
       const b = draft.basic || {};
@@ -216,6 +684,7 @@ export default {
             <label class="field"><span class="label">所在城市</span><input class="input" data-bind="basic.location" value="${escapeHtml(b.location)}" placeholder="如：杭州" autocomplete="off"></label>
             <label class="field field-full"><span class="label">个人简介 / 摘要</span><textarea class="textarea" rows="3" data-bind="basic.summary" placeholder="用 1-3 句话概括你的经验、优势与求职方向">${escapeHtml(b.summary)}</textarea></label>
           </div>
+          ${profilePhotoBlockHtml()}
         </div>
         <div class="form-section">
           <h4 class="form-section-title">专业技能</h4>
@@ -329,7 +798,13 @@ export default {
             <label class="field"><span class="label">开始时间</span><input class="input" data-bind="edit.item.start" data-index="${idx}" value="${escapeHtml(item.start)}"></label>
             <label class="field"><span class="label">结束时间</span><input class="input" data-bind="edit.item.end" data-index="${idx}" value="${escapeHtml(item.end)}"></label>
           </div>
-          <label class="field field-full"><span class="label">要点（每行一条）</span><textarea class="textarea" rows="3" data-bind="edit.item.bullets" data-index="${idx}">${escapeHtml((item.bullets || []).join('\n'))}</textarea></label>
+          <div class="field field-full">
+            <div class="field-label-row">
+              <span class="label">要点（每行一条；选中文字可设为重点）</span>
+              <button type="button" class="btn btn-ghost btn-sm emphasis-toggle" data-action="resume-emphasis-toggle" data-testid="resume-emphasis-toggle" data-emphasis-for="edit-bullets-${idx}">${icons.sparkles} 重点强调</button>
+            </div>
+            <textarea class="textarea" id="edit-bullets-${idx}" rows="3" data-bind="edit.item.bullets" data-index="${idx}" data-testid="resume-item-bullets">${escapeHtml((item.bullets || []).join('\n'))}</textarea>
+          </div>
           <label class="field field-full"><span class="label">标签（逗号分隔）</span><input class="input" data-bind="edit.item.tags" data-index="${idx}" value="${escapeHtml((item.tags || []).join('，'))}"></label>
         </div>
       </div>`;
@@ -346,6 +821,7 @@ export default {
             <p class="muted">${resume ? `${escapeHtml(KIND_LABELS[resume.kind] || '简历')}${job ? ` · 关联岗位：${escapeHtml(job.company || '')} ${escapeHtml(job.title || '')}` : ''}${resume.updatedAt ? ` · 上次更新 ${escapeHtml(fmtDate(resume.updatedAt, true))}` : ''}` : '编辑内容'}</p>
           </div>
           <div class="row editor-actions">
+            <span class="editor-dirty-status" data-testid="resume-dirty-status" id="resume-dirty-status" role="status" aria-live="polite">已保存</span>
             <button type="button" class="btn btn-primary" data-action="resume-save" data-testid="resume-save">${icons.save} 保存简历</button>
             <button type="button" class="btn btn-danger" data-action="resume-delete" data-testid="resume-delete">${icons.trash} 删除</button>
             <button type="button" class="btn btn-ghost" data-action="close-editor">收起</button>
@@ -354,14 +830,32 @@ export default {
         <div class="editor-top">
           <label class="field"><span class="label">简历名称</span><input class="input" data-testid="resume-name" data-bind="edit.name" value="${escapeHtml(editorName)}" placeholder="如：主简历 / 云杉科技定制版" autocomplete="off"></label>
         </div>
+        <p class="emphasis-status" data-testid="emphasis-status" id="emphasis-status" role="status" aria-live="polite">直接修改下方文字即可实时预览；在摘要或要点中选中一段文字后点击「重点强调」，可加粗＋下划线，再次点击可取消。</p>
         <div class="resume-content" data-testid="resume-content">
+          ${editorPhotoBlockHtml()}
+          <div class="form-section">
+            <h4 class="form-section-title">基本信息</h4>
+            <div class="form-grid">
+              <label class="field"><span class="label">姓名</span><input class="input" data-testid="resume-basic-name" data-bind="edit.basic.name" value="${escapeHtml(c.basic.name || '')}" autocomplete="off"></label>
+              <label class="field"><span class="label">求职方向 / 当前职位</span><input class="input" data-testid="resume-basic-title" data-bind="edit.basic.title" value="${escapeHtml(c.basic.title || '')}" autocomplete="off"></label>
+              <label class="field"><span class="label">邮箱</span><input class="input" type="email" data-testid="resume-basic-email" data-bind="edit.basic.email" value="${escapeHtml(c.basic.email || '')}" autocomplete="off"></label>
+              <label class="field"><span class="label">手机</span><input class="input" data-testid="resume-basic-phone" data-bind="edit.basic.phone" value="${escapeHtml(c.basic.phone || '')}" autocomplete="off"></label>
+              <label class="field"><span class="label">所在城市</span><input class="input" data-testid="resume-basic-location" data-bind="edit.basic.location" value="${escapeHtml(c.basic.location || '')}" autocomplete="off"></label>
+            </div>
+          </div>
           <div class="form-section">
             <h4 class="form-section-title">个人简介</h4>
-            <label class="field"><span class="label">摘要</span><textarea class="textarea" rows="3" data-bind="edit.basic.summary" placeholder="用 1-2 句话概括你的优势与求职方向">${escapeHtml(c.basic.summary || '')}</textarea></label>
+            <div class="field field-full">
+              <div class="field-label-row">
+                <span class="label">摘要（选中文字可设为重点）</span>
+                <button type="button" class="btn btn-ghost btn-sm emphasis-toggle" data-action="resume-emphasis-toggle" data-testid="resume-emphasis-toggle" data-emphasis-for="edit-basic-summary">${icons.sparkles} 重点强调</button>
+              </div>
+              <textarea class="textarea" id="edit-basic-summary" rows="3" data-bind="edit.basic.summary" data-testid="resume-summary" placeholder="用 1-2 句话概括你的优势与求职方向">${escapeHtml(c.basic.summary || '')}</textarea>
+            </div>
           </div>
           <div class="form-section">
             <h4 class="form-section-title">专业技能</h4>
-            <label class="field"><span class="label">技能（逗号、顿号或换行分隔）</span><textarea class="textarea" rows="2" data-bind="edit.skills">${escapeHtml((c.skills || []).join('，'))}</textarea></label>
+            <label class="field"><span class="label">技能（逗号、顿号或换行分隔）</span><textarea class="textarea" rows="2" data-bind="edit.skills" data-testid="resume-skills">${escapeHtml((c.skills || []).join('，'))}</textarea></label>
           </div>
           <div class="form-section">
             <div class="card-head">
@@ -396,11 +890,17 @@ export default {
       if (!editorDraft) {
         card.hidden = true;
         card.innerHTML = '';
+        editorBaseline = null;
+        syncLayoutControls();
+        updateEditorDirtyStatus();
         return;
       }
       card.hidden = false;
       card.innerHTML = editorHtml();
+      if (editorBaseline === null) editorBaseline = editorSnapshot();
       updateOptimizeBaseHint();
+      syncLayoutControls();
+      updateEditorDirtyStatus();
     }
 
     function updateOptimizeBaseHint() {
@@ -418,15 +918,52 @@ export default {
       return editorDraft || draft;
     }
 
+    function updatePreviewScale() {
+      const wrap = q('#resume-preview');
+      if (!wrap) return;
+      const stage = wrap.querySelector('.resume-preview-stage');
+      const paper = wrap.querySelector('.resume-paper');
+      if (!stage || !paper) return;
+      const style = window.getComputedStyle(wrap);
+      const paddingX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+      const available = Math.max(160, wrap.clientWidth - paddingX);
+      const paperWidth = paper.offsetWidth || 794;
+      const scale = Math.max(0.2, Math.min(1, available / paperWidth));
+      paper.style.setProperty('--preview-scale', String(scale));
+      stage.style.width = `${Math.round(paperWidth * scale * 100) / 100}px`;
+      stage.style.height = `${Math.round(paper.offsetHeight * scale * 100) / 100}px`;
+    }
+
+    function updatePageStatus() {
+      const paper = q('#resume-preview .resume-paper');
+      const status = q('[data-testid="resume-page-status"]');
+      if (!paper || !status) return;
+      const overflow = paper.scrollHeight > paper.clientHeight + 2;
+      status.textContent = overflow ? '内容超出一页，可调小字号/行距或精简内容' : '单页范围内';
+      status.classList.toggle('is-overflow', overflow);
+    }
+
+    function schedulePreviewLayout() {
+      if (layoutRaf) cancelAnimationFrame(layoutRaf);
+      layoutRaf = requestAnimationFrame(() => {
+        layoutRaf = 0;
+        updatePreviewScale();
+        updatePageStatus();
+      });
+    }
+
     function updatePreview() {
       const wrap = q('#resume-preview');
-      if (wrap) wrap.innerHTML = previewPaperHtml(currentPreviewContent());
+      if (wrap) wrap.innerHTML = `<div class="resume-preview-stage">${previewPaperHtml(currentPreviewContent(), draft)}</div>`;
       const hint = q('#preview-hint');
       if (hint) {
         hint.textContent = editorDraft
           ? `当前预览：简历「${editorName || '未命名简历'}」${getSelectedResume() ? '（编辑中的修改会实时预览，保存后生效）' : ''}`
           : '当前预览：个人经历库草稿；选择一份简历版本进入编辑后可预览该版本。';
       }
+      updateEditorDirtyStatus();
+      try { window.dispatchEvent(new Event('jobflow:prepare-print')); } catch { /* ignore */ }
+      schedulePreviewLayout();
     }
 
     function changeHtml(c) {
@@ -530,10 +1067,16 @@ export default {
     }
 
     function applyImportedProfile(profileRaw) {
+      const prevPhoto = normalizePhoto(draft.basic && draft.basic.photo);
+      const prevLayout = normalizeLayout(draft.layout);
+      const raw = profileRaw && typeof profileRaw === 'object' ? profileRaw : {};
       const profile = normalizeClientProfile(profileRaw);
+      if (!profile.basic.photo && prevPhoto) profile.basic.photo = prevPhoto;
+      if (!raw.layout || typeof raw.layout !== 'object' || Array.isArray(raw.layout)) profile.layout = prevLayout;
       draft = profile;
       renderProfileFields();
       renderProfileItems();
+      syncLayoutControls();
       updatePreview();
       updateOptimizeBaseHint();
       return profile;
@@ -571,7 +1114,8 @@ export default {
         draft = normalizeClientProfile(res && res.profile ? res.profile : content);
         await ctx.refresh();
         renderProfileFields();
-        if (!editorDraft) updatePreview();
+        syncLayoutControls();
+        updatePreview();
         toast('个人经历库已保存', 'success');
       } catch (err) {
         toast(err.message || '保存经历库失败', 'error');
@@ -595,6 +1139,7 @@ export default {
           renderList();
           renderEditor();
           updatePreview();
+          setEditorBaseline();
           const card = q('#editor-card');
           if (card && card.scrollIntoView) {
             try { card.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch { /* ignore */ }
@@ -621,6 +1166,7 @@ export default {
       renderEditor();
       renderOptimizeResult();
       updatePreview();
+      setEditorBaseline();
       if (scroll) {
         const card = q('#editor-card');
         if (card && card.scrollIntoView) {
@@ -660,6 +1206,7 @@ export default {
         renderEditor();
         renderOptimizeResult();
         updatePreview();
+        setEditorBaseline();
         toast('简历已保存', 'success');
       } catch (err) {
         toast(err.message || '保存简历失败', 'error');
@@ -794,10 +1341,15 @@ export default {
           mode,
           ...(selected && selected.jobId ? { jobId: selected.jobId } : {}),
         });
+        const rawContent = res && res.content && typeof res.content === 'object' ? res.content : base;
+        const normalized = normalizeClientProfile(rawContent);
+        const rawPhoto = rawContent.basic ? normalizePhoto(rawContent.basic.photo) : '';
+        if (!rawPhoto) normalized.basic.photo = base.basic.photo;
+        if (!rawContent.layout || typeof rawContent.layout !== 'object' || Array.isArray(rawContent.layout)) normalized.layout = base.layout;
         optimizeResult = {
           mode,
           name: (res && res.name) || '',
-          content: normalizeClientProfile((res && res.content) || base),
+          content: normalized,
           changes: Array.isArray(res && res.changes) ? res.changes : [],
         };
         toast(mode === 'aggressive' ? '策略优化已生成，请查看修改对比' : '保守优化已生成，请查看修改对比', 'success');
@@ -833,6 +1385,7 @@ export default {
         renderList();
         renderEditor();
         updatePreview();
+        setEditorBaseline();
         toast('已保存为新的优化版本', 'success');
       } catch (err) {
         toast(err.message || '保存优化版本失败', 'error');
@@ -860,6 +1413,7 @@ export default {
         renderList();
         renderEditor();
         updatePreview();
+        setEditorBaseline();
         toast('已将优化结果替换到当前简历', 'success');
       } catch (err) {
         toast(err.message || '替换当前简历失败', 'error');
@@ -963,8 +1517,26 @@ export default {
               <button type="button" class="btn btn-primary" data-action="export-pdf" data-testid="resume-export-pdf">${icons.printer} 导出 PDF / 打印</button>
             </div>
           </div>
-          <div class="resume-preview-wrap" data-testid="resume-preview" id="resume-preview">${previewPaperHtml(currentPreviewContent())}</div>
-          <p class="field-hint muted no-print">点击「导出 PDF / 打印」后在浏览器打印对话框中选择「另存为 PDF」；打印样式只输出 A4 简历纸张。</p>
+          <div class="resume-layout-settings no-print" data-testid="layout-settings">
+            <div class="layout-setting">
+              <label class="layout-label" for="layout-font-size">字号 <strong data-testid="layout-font-size-value" id="layout-font-size-value">9.5</strong> pt</label>
+              <input class="layout-range" id="layout-font-size" type="range" min="9" max="13" step="0.5" value="9.5" data-layout-key="fontSize" data-testid="layout-font-size" aria-label="简历字号（pt）">
+            </div>
+            <div class="layout-setting">
+              <label class="layout-label" for="layout-line-height">行距 <strong data-testid="layout-line-height-value" id="layout-line-height-value">1.35</strong></label>
+              <input class="layout-range" id="layout-line-height" type="range" min="1" max="1.8" step="0.01" value="1.35" data-layout-key="lineHeight" data-testid="layout-line-height" aria-label="简历行距">
+            </div>
+            <div class="layout-setting">
+              <label class="layout-label" for="layout-margin">页边距 <strong data-testid="layout-margin-value" id="layout-margin-value">10</strong> mm</label>
+              <input class="layout-range" id="layout-margin" type="range" min="8" max="25" step="1" value="10" data-layout-key="marginMm" data-testid="layout-margin" aria-label="简历页边距（mm）">
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm layout-reset" data-action="layout-reset" data-testid="layout-reset">${icons.refresh} 恢复默认</button>
+          </div>
+          <div class="resume-page-bar no-print">
+            <span class="resume-page-status" data-testid="resume-page-status" role="status" aria-live="polite">正在检查排版…</span>
+          </div>
+          <div class="resume-preview-wrap" data-testid="resume-preview" id="resume-preview"><div class="resume-preview-stage">${previewPaperHtml(currentPreviewContent(), draft)}</div></div>
+          <p class="field-hint muted no-print">点击「导出 PDF / 打印」后在浏览器打印对话框中选择「另存为 PDF」；打印样式只输出 A4 简历纸张（单页固定 A4，超出内容会被隐藏，请通过排版设置调整）。</p>
         </section>
 
         <section class="card optimize-card">
@@ -986,6 +1558,7 @@ export default {
     renderEditor();
     renderOptimizeResult();
     updateOptimizeBaseHint();
+    syncLayoutControls();
     updatePreview();
 
     /* ------------------------- 事件绑定 ------------------------- */
@@ -1013,6 +1586,36 @@ export default {
           }
           break;
         case 'import-parse': importParse(target); break;
+        case 'profile-photo-upload':
+          e.preventDefault();
+          {
+            const input = q('[data-testid="profile-photo-file"]');
+            if (input) input.click();
+          }
+          break;
+        case 'profile-photo-remove':
+          e.preventDefault();
+          removePhoto('profile');
+          break;
+        case 'resume-photo-upload':
+          e.preventDefault();
+          {
+            const input = q('[data-testid="resume-photo-file"]');
+            if (input) input.click();
+          }
+          break;
+        case 'resume-photo-remove':
+          e.preventDefault();
+          removePhoto('editor');
+          break;
+        case 'resume-emphasis-toggle':
+          e.preventDefault();
+          toggleEmphasis(target);
+          break;
+        case 'layout-reset':
+          e.preventDefault();
+          resetLayout();
+          break;
         case 'resume-new': createMasterResume(target); break;
         case 'select-resume': selectResume(target.dataset.id, { scroll: true }); break;
         case 'close-editor': closeEditor(); break;
@@ -1050,10 +1653,15 @@ export default {
     const onInput = (e) => {
       const t = e.target;
       if (!t || !t.dataset) return;
+      if (t.dataset.layoutKey) {
+        applyLayoutChange(t.dataset.layoutKey, t.value);
+        return;
+      }
       const bind = t.dataset.bind;
       if (!bind) return;
       if (bind === 'edit.name') {
         editorName = t.value;
+        updateEditorDirtyStatus();
         return;
       }
       if (bind.startsWith('basic.')) {
@@ -1080,8 +1688,10 @@ export default {
       }
       if (bind.startsWith('edit.')) {
         if (!editorDraft) return;
-        if (bind === 'edit.basic.summary') {
-          editorDraft.basic.summary = t.value;
+        if (bind.startsWith('edit.basic.')) {
+          const field = bind.slice('edit.basic.'.length);
+          if (field === 'photo') return;
+          editorDraft.basic[field] = t.value;
           updatePreview();
           return;
         }
@@ -1107,6 +1717,16 @@ export default {
     const onChange = (e) => {
       const t = e.target;
       if (!t) return;
+      if (t.matches && t.matches('[data-testid="profile-photo-file"]')) {
+        const file = t.files && t.files[0];
+        if (file) handlePhotoFile(file, 'profile');
+        return;
+      }
+      if (t.matches && t.matches('[data-testid="resume-photo-file"]')) {
+        const file = t.files && t.files[0];
+        if (file) handlePhotoFile(file, 'editor');
+        return;
+      }
       if (t.matches && t.matches('[data-testid="resume-upload-file"]')) {
         const file = t.files && t.files[0];
         if (file) handleResumeUpload(file);
@@ -1144,6 +1764,9 @@ export default {
     container.addEventListener('input', onInput, { signal });
     container.addEventListener('change', onChange, { signal });
     container.addEventListener('submit', onSubmit, { signal });
+    container.addEventListener('mousedown', (e) => {
+      if (e.target && e.target.closest && e.target.closest('[data-testid="resume-emphasis-toggle"]')) e.preventDefault();
+    }, { signal });
 
     const onKeydown = (e) => {
       const t = e.target;
@@ -1184,6 +1807,7 @@ export default {
     }
     window.addEventListener('dragover', (e) => { e.preventDefault(); }, { signal });
     window.addEventListener('drop', (e) => { e.preventDefault(); }, { signal });
+    window.addEventListener('resize', () => schedulePreviewLayout(), { signal });
 
     // 将清理句柄挂在本视图根节点上：即使同视图连续切换路由，也不会误伤新挂载的监听器
     const viewRoot = container.querySelector('.resume-view');

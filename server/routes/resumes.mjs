@@ -15,6 +15,7 @@ import {
   summarizeVisionError,
   visionUnavailableMessage
 } from '../../packages/resume/vision.mjs'
+import { stripPhotoForAI, restoreMediaFields } from '../../packages/resume/rules.mjs'
 import { validateProfileInput } from './profile.mjs'
 
 function isPlainObject(v) {
@@ -68,6 +69,7 @@ function buildOptimizeMessages({ profile, mode, job }) {
   const system = [
     '你是资深中文简历优化顾问。你只能基于用户已有的事实做重组、强调、措辞优化，严禁编造不存在的公司、学校、项目、技能、证书、数字或成果。',
     '缺失但重要的内容请用 [建议补充：...] 标记或在 changes 中说明，不要直接写入虚构信息；输出必须改动或说明，不得返回空 changes。',
+    '若输入文本包含 [[重点]] 标记，请在改写结果中保留对应强调标记，不要输出其他 markdown。',
     '只返回合法 JSON，不要输出任何解释文字或 Markdown。'
   ].join('')
   const jobPart = job
@@ -87,7 +89,7 @@ function buildOptimizeMessages({ profile, mode, job }) {
     '3. 需要用户补充但原文没有的内容，用 [建议补充：...] 标记，不得编造数字。',
     jobPart,
     '当前简历 JSON：',
-    JSON.stringify(normalizeProfile(profile), null, 2).slice(0, 16000)
+    JSON.stringify(normalizeProfile(stripPhotoForAI(profile)), null, 2).slice(0, 16000)
   ].filter(Boolean).join('\n')
   return { system, user }
 }
@@ -203,16 +205,18 @@ export function register(router, ctx) {
       job = jobs.find((j) => j && j.id === body.jobId) || null
       if (!job) throw new HttpError(404, 'JOB_NOT_FOUND', '关联的岗位不存在')
     }
-    const payload = { profile: normalizeProfile(body.profile), mode }
+    const sourceProfile = normalizeProfile(body.profile)
+    const aiProfile = stripPhotoForAI(sourceProfile)
+    const payload = { profile: aiProfile, mode }
     if (job) payload.job = job
-    const { system, user } = buildOptimizeMessages({ profile: payload.profile, mode, job })
+    const { system, user } = buildOptimizeMessages({ profile: aiProfile, mode, job })
     const result = await ai.chat({ task: 'resume.optimize', payload, system, user, json: true })
     if (!isPlainObject(result)) {
       throw new AIError('AI_BAD_RESPONSE', 'AI 未返回有效的优化结果', 502)
     }
     const rawContent = isPlainObject(result.content) ? result.content : (isPlainObject(result.profile) ? result.profile : null)
     if (!rawContent) throw new AIError('AI_BAD_RESPONSE', 'AI 未返回优化后的简历内容', 502)
-    const content = normalizeContent(rawContent)
+    const content = restoreMediaFields(rawContent, sourceProfile)
     const name = typeof result.name === 'string' && result.name.trim()
       ? result.name.trim().slice(0, 100)
       : `${content.basic.name || '我的'}简历 · ${mode === 'aggressive' ? '策略优化版' : '保守优化版'}`
@@ -281,7 +285,16 @@ export function register(router, ctx) {
     }
     if (body.content !== undefined) {
       validateProfileInput(body.content, 'content')
-      next.content = normalizeContent(body.content)
+      const hasPhoto =
+        isPlainObject(body.content.basic) && Object.prototype.hasOwnProperty.call(body.content.basic, 'photo')
+      const hasLayout = Object.prototype.hasOwnProperty.call(body.content, 'layout')
+      const normalized = normalizeContent(body.content)
+      if (!hasPhoto || !hasLayout) {
+        const existing = normalizeContent(current.content || {})
+        if (!hasPhoto) normalized.basic.photo = existing.basic.photo
+        if (!hasLayout) normalized.layout = existing.layout
+      }
+      next.content = normalized
     }
     if (body.note !== undefined) {
       if (typeof body.note !== 'string') throw new HttpError(400, 'VALIDATION_ERROR', 'note 必须为字符串')

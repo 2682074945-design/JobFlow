@@ -2,6 +2,7 @@
 import {
   normalizeContent,
   normalizeProfile,
+  normalizeLayout,
   emptyProfile,
   createId,
   ITEM_TYPES
@@ -31,6 +32,7 @@ export function mergeProfiles(base, patch) {
   const b = patch && typeof patch === 'object' ? patch : {}
   const merged = {
     basic: { ...a.basic },
+    layout: { ...a.layout },
     skills: [...a.skills],
     items: a.items.map((it) => ({ ...it, bullets: [...it.bullets], tags: [...it.tags] }))
   }
@@ -38,6 +40,9 @@ export function mergeProfiles(base, patch) {
     for (const key of Object.keys(merged.basic)) {
       if (typeof b.basic[key] === 'string' && b.basic[key].trim()) merged.basic[key] = b.basic[key].trim()
     }
+  }
+  if (b.layout && typeof b.layout === 'object' && !Array.isArray(b.layout)) {
+    merged.layout = { ...merged.layout, ...b.layout }
   }
   if (Array.isArray(b.skills)) {
     const seen = new Set(merged.skills.map((s) => s.toLowerCase()))
@@ -68,6 +73,37 @@ export function mergeProfiles(base, patch) {
     })
   }
   return normalizeContent(merged)
+}
+
+// 发送给 AI 前剥离头像 base64，同时保留其余字段与 layout
+export function stripPhotoForAI(profileLike) {
+  if (!profileLike || typeof profileLike !== 'object') return profileLike
+  const clone = deepClone(profileLike)
+  const strip = (value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return
+    if (value.basic && typeof value.basic === 'object' && !Array.isArray(value.basic)) {
+      value.basic.photo = ''
+    }
+    if (value.content && typeof value.content === 'object' && !Array.isArray(value.content)) {
+      strip(value.content)
+    }
+  }
+  strip(clone)
+  return clone
+}
+
+// AI 返回的简历内容可能不含 photo/layout：从源内容恢复并补齐 basic/layout 结构
+export function restoreMediaFields(targetContent, sourceContent) {
+  const sourceRaw = sourceContent && typeof sourceContent === 'object'
+    ? (sourceContent.content && typeof sourceContent.content === 'object' && !sourceContent.basic
+      ? sourceContent.content
+      : sourceContent)
+    : {}
+  const source = normalizeContent(sourceRaw || {})
+  const target = normalizeContent(targetContent && typeof targetContent === 'object' ? targetContent : {})
+  target.basic.photo = source.basic.photo
+  target.layout = normalizeLayout(source.layout)
+  return target
 }
 
 export function normalizeForMatch(value) {
@@ -228,6 +264,8 @@ export default {
   deepClone,
   cloneContent,
   mergeProfiles,
+  stripPhotoForAI,
+  restoreMediaFields,
   profileToSearchText,
   textIncludesKeyword,
   extractKeywordsFromText,

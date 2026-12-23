@@ -1,12 +1,14 @@
 // JobFlow — 全局状态与 API 客户端（支持本地后端 + 演示模式模拟后端）
 import { createMockBackend } from './mock-backend.js';
 import { toast, modal, confirmDialog, icons } from './ui.js';
+import { normalizeLayout, normalizePhoto } from './resume-layout.js';
 
 function emptyProfile() {
   return {
-    basic: { name: '', title: '', email: '', phone: '', location: '', summary: '' },
+    basic: { name: '', title: '', email: '', phone: '', location: '', summary: '', photo: '' },
     skills: [],
     items: [],
+    layout: normalizeLayout(),
   };
 }
 
@@ -26,9 +28,11 @@ function normalizeState(data) {
         phone: String(basic.phone || ''),
         location: String(basic.location || ''),
         summary: String(basic.summary || ''),
+        photo: normalizePhoto(basic.photo),
       },
       skills: Array.isArray(profile.skills) ? profile.skills.slice() : [],
       items: Array.isArray(profile.items) ? profile.items.slice() : [],
+      layout: normalizeLayout(profile.layout),
     },
     resumes: Array.isArray(src.resumes) ? src.resumes : [],
     jobs: Array.isArray(src.jobs) ? src.jobs : [],

@@ -2,6 +2,7 @@
 // the result into { text, tips, updatedAt }.
 
 import { nowIso } from '../shared/model.mjs';
+import { stripPhotoForAI } from '../resume/rules.mjs';
 
 export const GREETING_SYSTEM_PROMPT = [
   '你是一名中文求职沟通顾问，负责帮候选人生成发给招聘方的打招呼话术。',
@@ -32,7 +33,7 @@ export function buildGreetingUserPrompt(job, profile) {
     '--- 岗位信息（job）---',
     truncateJson(job, 4000),
     '--- 候选人经历（profile）---',
-    truncateJson(profile, 8000),
+    truncateJson(stripPhotoForAI(profile), 8000),
     '--- 结束 ---'
   ].join('\n');
 }
@@ -106,7 +107,7 @@ export function normalizeGreeting(raw, fallbackSource = {}) {
 
 export async function generateGreeting({ ai, job, profile } = {}) {
   const safeJob = job && typeof job === 'object' ? job : {};
-  const safeProfile = profile && typeof profile === 'object' ? profile : {};
+  const safeProfile = stripPhotoForAI(profile && typeof profile === 'object' ? profile : {});
   const payload = { job: safeJob, profile: safeProfile };
   const system = GREETING_SYSTEM_PROMPT;
   const user = buildGreetingUserPrompt(safeJob, safeProfile);

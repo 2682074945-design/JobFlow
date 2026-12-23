@@ -2,6 +2,7 @@
 // 所有 AI 调用都要求只输出 JSON；返回结果统一做清洗与确定性 bounds。
 
 import { pickQuestionsFor } from '../knowledge/question-bank.mjs';
+import { stripPhotoForAI } from '../resume/rules.mjs';
 
 export const DIMENSION_KEYS = ['content', 'structure', 'evidence', 'depth', 'clarity'];
 export const DIMENSION_LABELS = {
@@ -129,7 +130,8 @@ export function summarizeJob(job) {
 
 export function summarizeResume(resume) {
   if (!resume || typeof resume !== 'object') return null;
-  const content = resume.content && typeof resume.content === 'object' ? resume.content : resume;
+  const clean = stripPhotoForAI(resume);
+  const content = clean.content && typeof clean.content === 'object' ? clean.content : clean;
   const basic = content.basic && typeof content.basic === 'object' ? content.basic : {};
   const items = arr(content.items)
     .filter((it) => it && typeof it === 'object')

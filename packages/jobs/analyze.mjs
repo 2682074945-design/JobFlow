@@ -2,6 +2,7 @@
 // the returned analysis (score clamped to 0–100, arrays guaranteed, updatedAt set).
 
 import { nowIso } from '../shared/model.mjs';
+import { stripPhotoForAI } from '../resume/rules.mjs';
 
 export const ANALYZE_SYSTEM_PROMPT = [
   '你是一名资深的中文求职顾问，负责评估候选人简历与目标岗位的匹配度。',
@@ -33,7 +34,7 @@ export function buildAnalyzeUserPrompt(job, profile) {
     '--- 岗位信息（job）---',
     truncateJson(job, 4000),
     '--- 候选人经历（profile）---',
-    truncateJson(profile, 8000),
+    truncateJson(stripPhotoForAI(profile), 8000),
     '--- 结束 ---'
   ].join('\n');
 }
@@ -90,7 +91,7 @@ export function normalizeAnalysis(raw) {
 
 export async function analyzeJob({ ai, job, profile } = {}) {
   const safeJob = job && typeof job === 'object' ? job : {};
-  const safeProfile = profile && typeof profile === 'object' ? profile : {};
+  const safeProfile = stripPhotoForAI(profile && typeof profile === 'object' ? profile : {});
   const payload = { job: safeJob, profile: safeProfile };
   const system = ANALYZE_SYSTEM_PROMPT;
   const user = buildAnalyzeUserPrompt(safeJob, safeProfile);

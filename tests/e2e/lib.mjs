@@ -276,3 +276,29 @@ export async function getFreePort() {
     });
   });
 }
+
+/** 解析 Playwright page.pdf() 输出：页数、A4 页面尺寸、文本与图片对象标记 */
+export async function inspectPdf(buffer) {
+  const raw = buffer.toString('latin1');
+  const hasImageObject = /\/Subtype\s*\/Image\b/.test(raw) || /\/XObject\b/.test(raw);
+  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer), verbosity: 0, isEvalSupported: false }).promise;
+  try {
+    const pages = doc.numPages;
+    const page = await doc.getPage(1);
+    const view = Array.isArray(page.view) && page.view.length === 4 ? page.view : [0, 0, 0, 0];
+    const content = await page.getTextContent();
+    const text = content.items.map((item) => item && item.str ? item.str : '').join(' ');
+    const normalized = text.normalize('NFKC');
+    return {
+      pages,
+      text,
+      normalizedText: normalized.replace(/\s+/g, ''),
+      width: Math.round((view[2] - view[0]) * 100) / 100,
+      height: Math.round((view[3] - view[1]) * 100) / 100,
+      hasImageObject,
+    };
+  } finally {
+    try { await doc.destroy(); } catch { /* ignore */ }
+  }
+}

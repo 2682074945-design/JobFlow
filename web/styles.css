@@ -3006,7 +3006,6 @@ img, svg {
     border-radius: 0 !important;
   }
 
-  #print-root .resume-paper,
   #print-root .print-clone {
     width: 100% !important;
     max-width: none !important;
@@ -3024,16 +3023,6 @@ img, svg {
     border: 0 !important;
     box-shadow: none !important;
     padding: 0 !important;
-  }
-
-  .resume-paper {
-    width: 100% !important;
-    max-width: none !important;
-    min-height: 0 !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
   }
 
   .paper-item,

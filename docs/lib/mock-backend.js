@@ -1,6 +1,7 @@
 // JobFlow — 演示模式模拟后端（浏览器内运行，零网络请求）
 // 实现 SPEC 第 5 节全部端点；模拟 AI 结果为确定性中文生成。
 // 可单测：不在模块顶层访问 window / localStorage。
+import { normalizeLayout, normalizePhoto } from './resume-layout.js';
 
 export const DEMO_STORAGE_KEY = 'jobflow-demo-v2';
 const DEMO_BACKUP_KEY = 'jobflow-demo-v2-backup';
@@ -124,9 +125,10 @@ const STAGE_LABELS = {
 
 export function emptyProfile() {
   return {
-    basic: { name: '', title: '', email: '', phone: '', location: '', summary: '' },
+    basic: { name: '', title: '', email: '', phone: '', location: '', summary: '', photo: '' },
     skills: [],
     items: [],
+    layout: normalizeLayout(),
   };
 }
 
@@ -140,6 +142,7 @@ export function normalizeProfile(input) {
     phone: str(b.phone),
     location: str(b.location),
     summary: str(b.summary),
+    photo: normalizePhoto(b.photo),
   };
   const skills = Array.isArray(p.skills) ? uniq(p.skills.map(str)) : splitList(p.skills);
   const rawItems = Array.isArray(p.items) ? p.items : [];
@@ -156,7 +159,7 @@ export function normalizeProfile(input) {
       bullets: Array.isArray(it.bullets) ? it.bullets.map(str).filter((s) => s.trim()) : splitLines(it.bullets),
       tags: Array.isArray(it.tags) ? it.tags.map(str).filter((s) => s.trim()) : splitList(it.tags),
     }));
-  return { basic, skills, items };
+  return { basic, skills, items, layout: normalizeLayout(p.layout) };
 }
 
 function normalizeResume(input) {
@@ -1675,6 +1678,7 @@ function buildSeedData() {
       phone: '138-0000-0000',
       location: '杭州',
       summary: '3 年前端开发经验，熟悉 React / TypeScript 与数据可视化，主导过从 0 到 1 的业务看板重构，关注性能优化与用户体验。',
+      photo: '',
     },
     skills: ['JavaScript', 'TypeScript', 'React', 'Vue', 'Node.js', 'Webpack', '数据可视化', '性能优化'],
     items: [
@@ -1719,6 +1723,7 @@ function buildSeedData() {
         tags: ['数据可视化', '性能优化'],
       },
     ],
+    layout: { fontSize: 9.5, lineHeight: 1.35, marginMm: 10 },
   };
 
   const masterResume = {
@@ -2680,9 +2685,19 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       if (!profile.basic || typeof profile.basic !== 'object' || Array.isArray(profile.basic)) {
         errors.push(`${prefix}.basic 必须为对象`);
       } else {
-        for (const field of ['name', 'title', 'email', 'phone', 'location', 'summary']) {
+        for (const field of ['name', 'title', 'email', 'phone', 'location', 'summary', 'photo']) {
           const v = profile.basic[field];
           if (v !== undefined && v !== null && typeof v !== 'string') errors.push(`${prefix}.basic.${field} 必须为字符串`);
+        }
+      }
+    }
+    if (profile.layout !== undefined) {
+      if (!profile.layout || typeof profile.layout !== 'object' || Array.isArray(profile.layout)) {
+        errors.push(`${prefix}.layout 必须为对象`);
+      } else {
+        for (const field of ['fontSize', 'lineHeight', 'marginMm']) {
+          const v = profile.layout[field];
+          if (v !== undefined && v !== null && typeof v !== 'number') errors.push(`${prefix}.layout.${field} 必须为数字`);
         }
       }
     }

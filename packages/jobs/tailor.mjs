@@ -2,6 +2,9 @@
 // usable resume content object (falls back to a profile deep copy with skills
 // re-ordered to match the job when the AI result is empty or malformed).
 
+import { normalizeContent, normalizePhoto, normalizeLayout } from '../shared/model.mjs';
+import { stripPhotoForAI, restoreMediaFields } from '../resume/rules.mjs';
+
 export const TAILOR_SYSTEM_PROMPT = [
   '你是一名严谨的中文简历定制顾问，负责根据目标岗位对候选人的现有简历内容做针对性重组与表达优化。',
   '任务：根据岗位信息（job）、候选人已有经历（profile）和定制模式（mode），只返回一个 JSON 对象，不要输出解释或 Markdown。',
@@ -13,7 +16,8 @@ export const TAILOR_SYSTEM_PROMPT = [
   '4. items 只能基于 profile.items 原有条目调整顺序、突出与岗位相关的要点（bullets 可在不改变事实的前提下改写措辞）；缺失但岗位需要的内容不要虚构，可在 changes 的 reason 中标注「[建议补充]」。',
   '5. changes 用中文说明每处调整的 section、修改前 before、修改后 after 与原因 reason。',
   '6. name 为简历名称，默认使用「公司-岗位 定制简历」。',
-  '7. 全部使用简体中文（技能名可保留英文）。'
+  '7. 全部使用简体中文（技能名可保留英文）。',
+  '8. 若输入文本包含 [[重点]] 标记，请在改写结果中保留对应强调标记，不要输出其他 markdown。'
 ].join('\n');
 
 function truncateJson(value, max = 8000) {
@@ -28,6 +32,7 @@ function truncateJson(value, max = 8000) {
 }
 
 export function buildTailorUserPrompt(profile, job, mode, resumeName) {
+  const safeProfile = stripPhotoForAI(profile);
   return [
     '请基于候选人已有经历，为该岗位生成一份定制简历（只重排与改写已有事实，禁止编造），按要求只返回 JSON。',
     `定制模式（mode）：${mode || 'standard'}`,
@@ -35,7 +40,7 @@ export function buildTailorUserPrompt(profile, job, mode, resumeName) {
     '--- 岗位信息（job）---',
     truncateJson(job, 4000),
     '--- 候选人经历（profile）---',
-    truncateJson(profile, 8000),
+    truncateJson(safeProfile, 8000),
     '--- 结束 ---'
   ].join('\n');
 }
@@ -90,11 +95,12 @@ export function toResumeContent(profile) {
     email: cleanText(basicSrc.email, 120),
     phone: cleanText(basicSrc.phone, 60),
     location: cleanText(basicSrc.location, 120),
-    summary: cleanText(basicSrc.summary, 2000)
+    summary: cleanText(basicSrc.summary, 2000),
+    photo: normalizePhoto(basicSrc.photo)
   };
   const skills = uniqueSkills(src.skills);
   const items = Array.isArray(src.items) ? cloneJson(src.items) : [];
-  return { basic, skills, items };
+  return { basic, layout: normalizeLayout(src.layout), skills, items };
 }
 
 function jobKeywords(job) {
@@ -155,9 +161,11 @@ export function normalizeTailoredContent(raw, profile) {
       }
     }
   }
+  basic.photo = base.basic.photo;
 
   return {
     basic,
+    layout: base.layout,
     skills: rawSkills.length ? rawSkills : base.skills,
     items: rawItems.length ? cloneJson(rawItems) : base.items
   };
@@ -215,10 +223,12 @@ export function defaultTailoredName(job, resumeName) {
 export async function tailorResume({ ai, profile, job, mode = 'standard', resumeName } = {}) {
   const safeProfile = profile && typeof profile === 'object' ? profile : {};
   const safeJob = job && typeof job === 'object' ? job : {};
-  const baseContent = toResumeContent(safeProfile);
-  const payload = { profile: baseContent, job: safeJob, mode: mode || 'standard' };
+  const sourceContent = normalizeContent(safeProfile);
+  const baseContent = toResumeContent(sourceContent);
+  const aiProfile = stripPhotoForAI(baseContent);
+  const payload = { profile: aiProfile, job: safeJob, mode: mode || 'standard' };
   const system = TAILOR_SYSTEM_PROMPT;
-  const user = buildTailorUserPrompt(baseContent, safeJob, mode, resumeName);
+  const user = buildTailorUserPrompt(aiProfile, safeJob, mode, resumeName);
 
   let result = null;
   try {
@@ -226,7 +236,7 @@ export async function tailorResume({ ai, profile, job, mode = 'standard', resume
   } catch (err) {
     // Fall back to a deterministic re-ordering of the existing profile facts so
     // the user still gets a safe tailored draft when the model is unavailable.
-    const fallbackContent = buildFallbackTailoredContent(safeProfile, safeJob);
+    const fallbackContent = buildFallbackTailoredContent(sourceContent, safeJob);
     const name = defaultTailoredName(safeJob, resumeName);
     const changes = fallbackChanges(baseContent, fallbackContent, safeJob);
     changes.push({
@@ -235,11 +245,16 @@ export async function tailorResume({ ai, profile, job, mode = 'standard', resume
       after: '',
       reason: `AI 定制失败（${cleanText(err && err.message, 120) || '未知错误'}），已使用经历库原文兜底，未编造任何内容`
     });
-    return { name, content: fallbackContent, changes };
+    return { name, content: restoreMediaFields(fallbackContent, sourceContent), changes };
   }
 
-  const normalizedContent = normalizeTailoredContent(result && result.content, safeProfile);
-  const content = normalizedContent || buildFallbackTailoredContent(safeProfile, safeJob);
+  const normalizedContent = normalizeTailoredContent(result && result.content, sourceContent);
+  const content = normalizeContent(
+    restoreMediaFields(
+      normalizedContent || buildFallbackTailoredContent(sourceContent, safeJob),
+      sourceContent
+    )
+  );
   const fallback = fallbackChanges(baseContent, content, safeJob);
   const changes = normalizedContent ? normalizeChanges(result && result.changes, fallback) : fallback;
   const name = cleanText(result && result.name, 100) || defaultTailoredName(safeJob, resumeName);

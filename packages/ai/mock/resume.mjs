@@ -416,6 +416,23 @@ const EMPHASIS_MAP = [
   ['做了', '完成']
 ]
 
+const EMPHASIS_MARKER_RE = /\[\[[^\]\n]+\]\]/g
+
+// 把文本拆成普通片段与 [[重点]] 标记片段，改写只作用于普通片段，标记原样保留
+function mapOutsideEmphasisMarkers(text, fn) {
+  const source = String(text === null || text === undefined ? '' : text)
+  let out = ''
+  let last = 0
+  for (const match of source.matchAll(EMPHASIS_MARKER_RE)) {
+    const index = match.index || 0
+    if (index > last) out += fn(source.slice(last, index))
+    out += match[0]
+    last = index + match[0].length
+  }
+  if (last < source.length) out += fn(source.slice(last))
+  return out
+}
+
 function jobKeywords(job, max = 15) {
   if (!job || typeof job !== 'object') return []
   const parsed = job.parsed && typeof job.parsed === 'object' ? job.parsed : {}
@@ -443,15 +460,18 @@ function hasActionVerb(text) {
 }
 
 function applyEmphasis(text) {
-  let out = String(text || '')
-  const applied = []
-  for (const [from, to] of EMPHASIS_MAP) {
-    if (out.includes(from)) {
-      out = out.split(from).join(to)
-      applied.push(`${from}→${to}`)
+  const appliedSet = new Set()
+  const out = mapOutsideEmphasisMarkers(text, (chunk) => {
+    let part = chunk
+    for (const [from, to] of EMPHASIS_MAP) {
+      if (part.includes(from)) {
+        part = part.split(from).join(to)
+        appliedSet.add(`${from}→${to}`)
+      }
     }
-  }
-  return { text: out, applied }
+    return part
+  })
+  return { text: out, applied: [...appliedSet] }
 }
 
 function transformOptimize(payload = {}) {
@@ -467,7 +487,9 @@ function transformOptimize(payload = {}) {
   let afterSummary = beforeSummary
   if (mode === 'conservative') {
     if (beforeSummary) {
-      let s = beforeSummary.replace(/[ \t]+/g, ' ').replace(/^本人[:：，,\s]*/, '').trim()
+      let s = mapOutsideEmphasisMarkers(beforeSummary, (chunk) => chunk.replace(/[ \t]+/g, ' '))
+        .replace(/^本人[:：，,\s]*/, '')
+        .trim()
       s = ensureSentence(s)
       if (s !== beforeSummary) {
         afterSummary = s
@@ -500,7 +522,7 @@ function transformOptimize(payload = {}) {
       base = parts.length ? ensureSentence(parts.join('，')) : '[建议补充：个人简介与核心优势]'
     }
     let emphasized = applyEmphasis(base)
-    let next = emphasized.text.replace(/[ \t]+/g, ' ').trim()
+    let next = mapOutsideEmphasisMarkers(emphasized.text, (chunk) => chunk.replace(/[ \t]+/g, ' ')).trim()
     next = ensureSentence(next)
     if (job && job.title && !next.includes(job.title)) {
       next = `面向${job.company ? `${job.company} ` : ''}${job.title}岗位，${next}`
