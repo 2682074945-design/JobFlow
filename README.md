@@ -8,9 +8,9 @@
 
 无需安装、无需后端、不发起任何外部请求：
 
-**<https://YOUR_GITHUB_USERNAME.github.io/jobflow-2.0/>**
+**<https://2682074945-design.github.io/jobflow-2.0/>**
 
-> 把链接中的 `YOUR_GITHUB_USERNAME` 换成你的 GitHub 用户名即可。
+仓库地址：<https://github.com/2682074945-design/jobflow-2.0>
 
 演示站使用纯虚构示例数据（`examples/demo-data.json`）与浏览器内模拟 AI，可直接体验全部页面与主要流程（新建简历、解析岗位、生成定制简历与话术、推进投递、模拟面试、复盘分析等）；演示模式下的改动保存在浏览器 `localStorage`，设置页可一键重置演示数据。
 
@@ -52,7 +52,7 @@
 环境要求：**Node.js ≥ 18**（开发验证使用 Node 24）。运行时依赖只有 `mammoth`（解析 docx）与 `pdfjs-dist`（解析 PDF），无原生编译依赖。
 
 ```bash
-git clone <你的仓库地址>
+git clone https://github.com/2682074945-design/jobflow-2.0.git
 cd jobflow-2.0
 npm install
 npm start
