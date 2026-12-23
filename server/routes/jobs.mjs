@@ -2,6 +2,16 @@
 import { HttpError, readJson } from '../http-utils.mjs';
 import { createId, nowIso, normalizeProfile } from '../../packages/shared/model.mjs';
 import { parseJobFields, analyzeJob, generateGreeting, tailorResume } from '../../packages/jobs/index.mjs';
+import {
+  JOB_VISION_REQUIRED_MESSAGE,
+  UNSUPPORTED_IMAGE_MESSAGE,
+  detectJobImage,
+  buildJobVisionMessages,
+  normalizeJobVisionFields,
+  hasJobVisionFields,
+  summarizeJobVisionError,
+  jobVisionUnavailableMessage
+} from '../../packages/jobs/vision.mjs';
 
 const PRIORITIES = ['high', 'medium', 'low'];
 const SOURCES = ['manual', 'paste', 'extension', 'demo'];
@@ -112,6 +122,71 @@ export function register(router, ctx = {}) {
       throw new HttpError(500, 'AI_UNAVAILABLE', 'AI 服务未初始化');
     }
     const { fields } = await parseJobFields({ ai, text: raw });
+    return { fields };
+  });
+
+  // 解析岗位截图（不落库；仅 live 模式 + 视觉模型可用时调用视觉模型，mock/缺视觉能力直接拒绝）
+  router.add('POST', '/api/jobs/parse-image', async (req, res, third) => {
+    const body = await bodyOf(req);
+    const image = detectJobImage({ filename: body.filename, base64: body.base64 });
+    if (!image) {
+      throw new HttpError(400, 'UNSUPPORTED_FILE', UNSUPPORTED_IMAGE_MESSAGE);
+    }
+
+    let status = null;
+    if (ai && typeof ai.getStatus === 'function') {
+      try {
+        status = await ai.getStatus();
+      } catch {
+        status = null;
+      }
+    }
+    const visionReady = Boolean(
+      status &&
+        status.caps &&
+        status.caps.vision === true &&
+        String(status.visionModel || '').trim() &&
+        status.mode !== 'mock' &&
+        ai &&
+        typeof ai.chat === 'function'
+    );
+    if (!visionReady) {
+      throw new HttpError(400, 'VISION_REQUIRED', JOB_VISION_REQUIRED_MESSAGE);
+    }
+
+    const { system, user } = buildJobVisionMessages({ dataUrl: image.dataUrl });
+    let result;
+    try {
+      result = await ai.chat({
+        task: 'job.vision',
+        payload: { filename: image.filename },
+        system,
+        user,
+        json: true
+      });
+    } catch (err) {
+      let secret = '';
+      try {
+        const settings = await store.getSettings();
+        secret = settings && typeof settings.apiKey === 'string' ? settings.apiKey : '';
+      } catch {
+        secret = '';
+      }
+      throw new HttpError(
+        400,
+        'VISION_UNAVAILABLE',
+        jobVisionUnavailableMessage(summarizeJobVisionError(err, secret), secret)
+      );
+    }
+
+    if (!hasJobVisionFields(result)) {
+      throw new HttpError(
+        400,
+        'VISION_UNAVAILABLE',
+        jobVisionUnavailableMessage('视觉模型未返回有效的岗位信息（缺少 fields）')
+      );
+    }
+    const fields = normalizeJobVisionFields(result);
     return { fields };
   });
 

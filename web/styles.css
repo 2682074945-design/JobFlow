@@ -1868,6 +1868,122 @@ img, svg {
   margin: 0;
 }
 
+.upload-card {
+  border-color: #ffd9c4;
+  background: linear-gradient(160deg, #fff6f0 0%, #fff 58%);
+}
+
+.upload-card .card-head {
+  margin-bottom: 12px;
+}
+
+.resume-dropzone {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  min-width: 0;
+  padding: 18px;
+  border: 2px dashed #ffb894;
+  border-radius: var(--radius);
+  background: #fffaf6;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.resume-dropzone:hover,
+.resume-dropzone:focus-visible,
+.resume-dropzone.is-dragover {
+  border-color: var(--c-primary);
+  background: #fff3ec;
+  box-shadow: 0 0 0 3px rgba(255, 122, 69, 0.12);
+  outline: none;
+}
+
+.resume-dropzone.is-busy {
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.resume-dropzone-icon {
+  flex: 0 0 auto;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--c-primary-weak);
+  color: var(--c-primary-strong);
+  display: grid;
+  place-items: center;
+}
+
+.resume-dropzone-icon .icon-svg {
+  width: 24px;
+  height: 24px;
+}
+
+.resume-dropzone-body {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.resume-dropzone-body p {
+  margin: 0;
+}
+
+.resume-dropzone-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #4c3e36;
+}
+
+.resume-dropzone-body .muted {
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.resume-dropzone .btn {
+  flex: 0 0 auto;
+}
+
+.resume-upload-status {
+  margin-top: 12px;
+  font-size: 13px;
+  color: var(--c-muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+}
+
+.resume-upload-status:empty {
+  display: none;
+}
+
+.resume-upload-status.is-loading {
+  color: var(--c-primary-strong);
+}
+
+.resume-upload-status.is-success {
+  color: var(--c-success);
+  font-weight: 600;
+}
+
+.resume-upload-status.is-error {
+  color: var(--c-danger);
+  font-weight: 600;
+}
+
+.paste-card .import-panel {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
 .import-actions {
   align-items: center;
 }

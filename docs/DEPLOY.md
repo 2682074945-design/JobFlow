@@ -20,7 +20,7 @@ npm start
 
 - 启动后访问 <http://127.0.0.1:4173/>（服务只监听本机回环地址 `127.0.0.1`）。
 - 可用环境变量：
-  - `PORT`：监听端口，默认 `4173`。
+  - `PORT`：监听端口，默认 `4173`。如使用浏览器插件，更换端口后无需修改扩展代码，在插件弹窗右上角「设置」中填写新的工作台地址（如 `http://127.0.0.1:4180`）即可（见 `apps/extension/README.md`）。
   - `JOBFLOW_DATA_DIR`：数据目录，默认项目根目录下的 `data/`。
   - `NO_OPEN=1`：不自动打开浏览器。
   - `QWEN_API_KEY`（或 `DASHSCOPE_API_KEY`）、`QWEN_BASE_URL`、`QWEN_TEXT_MODEL`、`QWEN_VISION_MODEL`：AI 默认配置（也可在页面「设置」中填写，磁盘设置优先于环境变量）。
@@ -83,7 +83,8 @@ npm run test:e2e          # 浏览器 E2E（需本机 Chrome）
 
 - `docs/demo-flag.js` 设置 `window.__JOBFLOW_DEMO__ = true`，前端检测到后使用浏览器内 `web/lib/mock-backend.js`，不请求 `/api/`，不发起任何外部网络请求，不索要 API Key。
 - 初始数据来自 `docs/demo-data.json`（即 `examples/demo-data.json`）；改动保存在浏览器 `localStorage`，设置页可重置演示数据。
-- 演示模式不支持解析 docx/pdf 文件（可粘贴纯文本），AI 结果为确定性模拟。
+- 演示模式上传已有简历仅支持 `.txt` / `.md` 文本（不支持 `.pdf` / `.docx` / 图片简历，会给出演示限制提示），也可直接粘贴纯文本；AI 结果为确定性模拟。
+- 演示模式不支持岗位截图识别（上传 PNG/JPG/WebP 会提示演示限制，可改用粘贴岗位 JD 文本或体验浏览器插件说明面板），AI 结果为确定性模拟。
 - 首次发布若 404：确认 Pages 已启用、分支/目录选择正确、仓库为 Public（或当前账号有 Pages 权限）；`.nojekyll` 可避免 Jekyll 忽略以下划线开头的路径。
 
 ### 2.4 其它静态托管
@@ -135,6 +136,6 @@ docker run --rm -p 127.0.0.1:4173:4173 -v "$(pwd)/data:/app/data" jobflow
 - **API Key 安全**：Key 保存在服务端 `data/settings.json`，虽然接口不返回明文，但任何能调用 AI 接口的人都可消耗你的额度；建议为部署单独申请限额 Key。
 - **请求体与 CORS**：服务限制请求体 10MB，未提供跨域开放策略；不要把服务直接暴露给不可信来源。
 - **数据备份**：公网环境请定期备份 `data/`，并避免把 `data/`、`.env` 提交到仓库。
-- **浏览器扩展**：扩展的 `host_permissions` 仅指向 `127.0.0.1:4173`，不适用于公网域名；如改地址需自行修改扩展配置并谨慎授予权限。
+- **浏览器扩展**：扩展默认连接本机 `http://127.0.0.1:4173`；`host_permissions` 已覆盖 `http://127.0.0.1/*` 与 `http://localhost/*`（任意端口），改用 4180 等端口时在插件弹窗右上角「设置」中填写工作台地址即可，无需改代码。若使用非 `127.0.0.1`/`localhost` 主机名（如局域网 IP 或公网域名），需自行在 `apps/extension/manifest.json` 的 `host_permissions` 中添加对应来源并在 `chrome://extensions` 重新加载扩展，同时谨慎授予权限。
 - **HTTPS**：若通过公网使用，请始终通过 HTTPS 访问，避免 Key 与本机数据在传输中泄露。
 - **演示站**：GitHub Pages 演示站是纯静态页面、无后端、无 Key，可安全公开；不要把本机 `data/` 或 `.env` 发布到任何公开分支。

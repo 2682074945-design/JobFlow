@@ -10,15 +10,39 @@
   <header class="topbar">
     <div class="brand">
       <span class="brand-logo" aria-hidden="true">🍑</span>
-      <div>
+      <div class="brand-text">
         <h1>JobFlow 岗位采集助手</h1>
-        <p>手动读取当前岗位 → 确认 → 保存到本机工作台</p>
+        <p>读取岗位 → 确认 → 保存到本地工作台</p>
       </div>
     </div>
-    <span class="version">v2.0.0</span>
+    <div class="topbar-actions">
+      <span class="version">v2.1.0</span>
+      <button id="settingsToggleBtn" type="button" class="gear-btn" data-testid="settings-toggle" aria-expanded="false" aria-controls="settingsPanel" aria-label="工作台连接设置" title="工作台连接设置">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+        <span>设置</span>
+      </button>
+    </div>
   </header>
 
   <main>
+    <section id="settingsPanel" class="card settings-card" data-testid="settings-panel" aria-labelledby="settings-title" hidden>
+      <div class="section-heading">
+        <h2 id="settings-title">工作台连接设置</h2>
+        <button id="closeSettingsBtn" type="button" class="icon-btn" aria-label="收起工作台连接设置">收起</button>
+      </div>
+      <label for="workbenchBase">本地工作台地址</label>
+      <input id="workbenchBase" type="url" data-testid="workbench-base" placeholder="http://127.0.0.1:4173" autocomplete="off" spellcheck="false" inputmode="url" aria-describedby="workbenchBaseHint">
+      <p id="workbenchBaseHint" class="hint">默认 <code>http://127.0.0.1:4173</code>。如果你用其他端口（如 <code>4180</code>）启动 <code>npm start</code>，改成 <code>http://127.0.0.1:4180</code> 后保存即可，无需修改扩展代码；末尾的 <code>/</code> 会自动去掉。</p>
+      <div class="actions">
+        <button id="saveBaseBtn" type="button" class="primary" data-testid="save-base">保存并重新检测</button>
+        <button id="resetBaseBtn" type="button" class="ghost" data-testid="reset-base">恢复默认</button>
+      </div>
+      <p id="settingsStatus" class="hint" role="status" aria-live="polite"></p>
+    </section>
+
     <section class="card" aria-labelledby="section-read">
       <div class="section-heading">
         <h2 id="section-read">01 · 读取当前岗位</h2>
@@ -64,17 +88,32 @@
 
     <section class="card" aria-labelledby="section-overview">
       <div class="section-heading">
-        <h2 id="section-overview">02 · 本机投递概况</h2>
-        <button id="refreshOverviewBtn" type="button" class="icon-btn" aria-label="刷新本机投递概况" title="刷新本机投递概况">刷新</button>
+        <h2 id="section-overview">02 · 工作台连接与投递概况</h2>
+        <button id="refreshOverviewBtn" type="button" class="icon-btn" aria-label="刷新工作台连接与数据" title="刷新工作台连接与数据">刷新</button>
       </div>
-      <p id="overviewStatus" class="hint" role="status" aria-live="polite">正在读取本机工作台数据…</p>
+      <p id="overviewStatus" class="hint" role="status" aria-live="polite">正在读取本地工作台数据…</p>
       <div id="overviewStats" class="stats" hidden>
         <div class="stat"><strong id="statJobs">0</strong><span>岗位</span></div>
         <div class="stat"><strong id="statApps">0</strong><span>投递</span></div>
         <div class="stat"><strong id="statInterviews">0</strong><span>面试中</span></div>
         <div class="stat"><strong id="statOffers">0</strong><span>Offer</span></div>
       </div>
-      <ul id="overviewList" class="app-list" hidden></ul>
+
+      <div id="recentJobsSection" class="overview-section" hidden>
+        <div class="sub-title-row">
+          <h3 class="sub-title">最近从插件保存的岗位</h3>
+          <span class="muted-note">最多 5 条</span>
+        </div>
+        <ul id="recentJobsList" class="recent-list" data-testid="recent-jobs-list"></ul>
+      </div>
+
+      <div id="overviewAppsSection" class="overview-section" hidden>
+        <div class="sub-title-row">
+          <h3 class="sub-title">最近投递</h3>
+          <span class="muted-note">最近 6 条</span>
+        </div>
+        <ul id="overviewList" class="app-list"></ul>
+      </div>
     </section>
 
     <section class="card" aria-labelledby="section-links">
@@ -82,15 +121,15 @@
         <h2 id="section-links">03 · 快捷打开工作台</h2>
       </div>
       <div class="quick-links">
-        <button type="button" class="secondary" data-open-hash="#/jobs">岗位中心</button>
-        <button type="button" class="secondary" data-open-hash="#/applications">投递看板</button>
-        <button type="button" class="ghost" data-open-hash="#/dashboard">首页</button>
+        <button type="button" class="secondary" data-open-hash="#/dashboard" data-testid="open-workbench">打开工作台</button>
+        <button type="button" class="secondary" data-open-hash="#/jobs" data-testid="open-jobs">岗位中心</button>
+        <button type="button" class="secondary" data-open-hash="#/applications" data-testid="open-applications">投递看板</button>
       </div>
-      <p class="hint">工作台地址：<code>http://127.0.0.1:4173/</code>（需先在本机运行 <code>npm start</code>）。</p>
+      <p class="hint">当前工作台地址：<code id="workbenchUrlText">http://127.0.0.1:4173/</code>（需先在本机运行 <code>npm start</code>；如使用其他端口或地址，请点右上角「设置」修改）。</p>
     </section>
 
     <footer>
-      隐私说明：扩展只在您点击按钮时读取当前页可见岗位内容，不读取聊天记录或浏览历史，不接触 API Key；保存前可编辑确认，不会自动发送消息、简历或投递。数据仅写入本机 JobFlow 服务（127.0.0.1:4173）。
+      隐私说明：扩展只在您点击按钮时读取当前页可见岗位内容，不读取聊天记录或浏览历史，不接触 API Key；保存前可编辑确认，不会自动发送消息、简历或投递。数据仅写入你配置的本地 JobFlow 工作台（默认 <code>http://127.0.0.1:4173</code>，可在右上角「设置」修改）。
     </footer>
   </main>
 

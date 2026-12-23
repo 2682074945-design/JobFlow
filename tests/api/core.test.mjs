@@ -20,11 +20,12 @@ function rmDir(dir) {
   }
 }
 
-async function startApp({ env = {}, repoRoot, dataDir } = {}) {
+async function startApp({ env = {}, repoRoot, dataDir, fetchImpl } = {}) {
   const dir = dataDir || makeTempDir()
   const app = await createApp({
     dataDir: dir,
     repoRoot,
+    fetchImpl,
     env: { JOBFLOW_DATA_DIR: dir, QWEN_API_KEY: '', DASHSCOPE_API_KEY: '', ...env }
   })
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve))
@@ -130,6 +131,10 @@ const SAMPLE_TEXT = [
   '专业技能',
   'React、Vue、JavaScript、Node.js'
 ].join('\n')
+
+// 1x1 透明 PNG 的最小合法内容（测试视觉导入时作为图片 base64）
+const PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
 
 test('GET /api/health 与 GET /api/state（无 Key mock 模式，不泄露 Key）', async () => {
   const ctx = await startApp()
@@ -287,6 +292,7 @@ test('resumes 导入：text/base64(.md/.txt)、错误码', async () => {
     let r = await req(ctx.base, 'POST', '/api/resumes/import', { filename: '我的简历.txt', text: SAMPLE_TEXT })
     assert.equal(r.status, 200)
     assert.equal(r.json.filename, '我的简历.txt')
+    assert.equal(r.json.kind, 'text')
     assert.ok(r.json.text.includes('示例大学'))
     assert.equal(r.json.chars, r.json.text.length)
 
@@ -296,6 +302,7 @@ test('resumes 导入：text/base64(.md/.txt)、错误码', async () => {
       base64: Buffer.from(mdText, 'utf8').toString('base64')
     })
     assert.equal(r.status, 200)
+    assert.equal(r.json.kind, 'text')
     assert.ok(r.json.text.includes('示例大学'))
 
     // 路径信息会被去除为纯文件名
@@ -310,6 +317,14 @@ test('resumes 导入：text/base64(.md/.txt)、错误码', async () => {
     r = await req(ctx.base, 'POST', '/api/resumes/import', { filename: 'resume.exe', base64: 'AAAA' })
     assert.equal(r.status, 400)
     assert.equal(r.json.error.code, 'UNSUPPORTED_FILE')
+    for (const fmt of ['.pdf', '.docx', '.txt', '.md', '.png', '.jpg', '.jpeg', '.webp', '.gif']) {
+      assert.ok(r.json.error.message.includes(fmt), `UNSUPPORTED_FILE 提示应包含 ${fmt}`)
+    }
+
+    r = await req(ctx.base, 'POST', '/api/resumes/import', { filename: 'resume.zip', base64: 'AAAA' })
+    assert.equal(r.status, 400)
+    assert.equal(r.json.error.code, 'UNSUPPORTED_FILE')
+    assert.ok(r.json.error.message.includes('.png'))
 
     r = await req(ctx.base, 'POST', '/api/resumes/import', { filename: 'resume.txt', base64: Buffer.from('   ').toString('base64') })
     assert.equal(r.status, 422)
@@ -318,6 +333,214 @@ test('resumes 导入：text/base64(.md/.txt)、错误码', async () => {
   } finally {
     await ctx.close()
   }
+})
+
+const FAKE_VISION_KEY = ['sk', 'local', 'fake', 'vision', 'key'].join('-')
+const FAKE_VISION_BASE_URL = 'https://ai.example.com/v1'
+
+async function withLiveImageApp(fetchImpl, fn, settingsPatch = {}) {
+  const ctx = await startApp({ fetchImpl })
+  try {
+    ctx.app.store.saveSettings({
+      apiKey: FAKE_VISION_KEY,
+      baseUrl: FAKE_VISION_BASE_URL,
+      textModel: 'qwen-plus',
+      visionModel: 'qwen-vl-plus',
+      ...settingsPatch
+    })
+    return await fn(ctx)
+  } finally {
+    await ctx.close()
+  }
+}
+
+test('resumes 导入图片：mock 模式返回 400 VISION_REQUIRED 且不改动数据', async () => {
+  const ctx = await startApp()
+  try {
+    const before = await req(ctx.base, 'GET', '/api/state')
+    const expectedMessage =
+      '图片简历需要配置支持图片理解的模型（如 qwen-vl-plus）后才能解析；当前为模拟模式（未配置 API Key）。也可以上传 PDF / Word / TXT 简历，或直接粘贴简历文本。'
+    for (const filename of ['resume.png', 'resume.jpg', 'resume.jpeg', 'resume.webp', 'resume.gif']) {
+      const r = await req(ctx.base, 'POST', '/api/resumes/import', { filename, base64: PNG_BASE64 })
+      assert.equal(r.status, 400, filename)
+      assert.equal(r.json.error.code, 'VISION_REQUIRED', filename)
+      assert.equal(r.json.error.message, expectedMessage, filename)
+    }
+
+    // data:image/... 形式的 base64 同样识别为图片
+    const dataUrlRes = await req(ctx.base, 'POST', '/api/resumes/import', {
+      filename: 'resume.txt',
+      base64: `data:image/png;base64,${PNG_BASE64}`
+    })
+    assert.equal(dataUrlRes.status, 400)
+    assert.equal(dataUrlRes.json.error.code, 'VISION_REQUIRED')
+    assert.ok(/[\u4e00-\u9fa5]/.test(dataUrlRes.json.error.message))
+
+    const after = await req(ctx.base, 'GET', '/api/state')
+    assert.deepEqual(after.json.profile, before.json.profile)
+    assert.deepEqual(after.json.resumes, before.json.resumes)
+  } finally {
+    await ctx.close()
+  }
+})
+
+test('resumes 导入图片：live 视觉模型解析成功，返回 kind:image + profile 并可保存到经历库', async () => {
+  const fakeProfile = {
+    basic: {
+      name: '李四',
+      title: '视觉算法工程师',
+      email: 'lisi@example.com',
+      phone: '13900000000',
+      location: '上海',
+      summary: '识别自图片简历'
+    },
+    skills: ['Python', 'OpenCV'],
+    items: [
+      {
+        type: 'education',
+        title: '计算机科学与技术',
+        org: '示例大学',
+        role: '本科',
+        start: '2018.09',
+        end: '2022.06',
+        bullets: ['主修数据结构与计算机视觉'],
+        tags: []
+      },
+      {
+        type: 'experience',
+        title: '视觉算法实习生',
+        org: '示例科技有限公司',
+        role: '实习生',
+        start: '2021.06',
+        end: '2021.09',
+        bullets: ['参与图像识别项目开发'],
+        tags: []
+      }
+    ]
+  }
+  let captured = null
+  const fakeFetch = async (url, options) => {
+    captured = { url, options, body: JSON.parse(options.body) }
+    return new Response(
+      JSON.stringify({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ profile: fakeProfile }) } }] }),
+      { status: 200, headers: { 'Content-Type': 'application/json' } }
+    )
+  }
+
+  await withLiveImageApp(fakeFetch, async (ctx) => {
+    const r = await req(ctx.base, 'POST', '/api/resumes/import', {
+      filename: '我的图片简历.png',
+      base64: PNG_BASE64
+    })
+    assert.equal(r.status, 200)
+    assert.equal(r.json.filename, '我的图片简历.png')
+    assert.equal(r.json.kind, 'image')
+    assert.equal(r.json.text, '（已从图片简历识别）')
+    assert.equal(r.json.chars, 0)
+    assert.ok(r.json.profile)
+    assert.equal(r.json.profile.basic.name, '李四')
+    assert.equal(r.json.profile.basic.title, '视觉算法工程师')
+    assert.deepEqual(r.json.profile.skills, ['Python', 'OpenCV'])
+    assert.equal(r.json.profile.items.length, 2)
+    for (const item of r.json.profile.items) {
+      assert.equal(typeof item.id, 'string')
+      assert.ok(item.id.startsWith('item_'), `item 缺少 id：${JSON.stringify(item)}`)
+    }
+
+    // 断言实际发出的视觉请求格式
+    assert.ok(captured, '应调用注入的 fetchImpl')
+    assert.equal(captured.url, `${FAKE_VISION_BASE_URL}/chat/completions`)
+    assert.equal(captured.options.method, 'POST')
+    assert.equal(captured.options.headers.Authorization, `Bearer ${FAKE_VISION_KEY}`)
+    assert.equal(captured.body.model, 'qwen-vl-plus')
+    assert.equal(captured.body.messages.length, 2)
+    assert.equal(captured.body.messages[0].role, 'system')
+    assert.ok(/[\u4e00-\u9fa5]/.test(captured.body.messages[0].content))
+    assert.equal(captured.body.messages[1].role, 'user')
+    const userParts = captured.body.messages[1].content
+    assert.ok(Array.isArray(userParts), '视觉请求 user content 应为 content parts 数组')
+    const textPart = userParts.find((p) => p && p.type === 'text')
+    const imagePart = userParts.find((p) => p && p.type === 'image_url')
+    assert.ok(textPart && typeof textPart.text === 'string')
+    assert.ok(textPart.text.includes('profile'))
+    assert.ok(/[\u4e00-\u9fa5]/.test(textPart.text))
+    assert.ok(imagePart && imagePart.image_url && typeof imagePart.image_url.url === 'string')
+    assert.equal(imagePart.image_url.url, `data:image/png;base64,${PNG_BASE64}`)
+    // 视觉任务不传 response_format，兼容更多视觉模型
+    assert.equal('response_format' in captured.body, false)
+
+    // 返回的 profile 可直接保存进经历库
+    const saved = await req(ctx.base, 'PUT', '/api/profile', { profile: r.json.profile })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.json.profile.basic.name, '李四')
+    assert.equal(saved.json.profile.items.length, 2)
+    const state = await req(ctx.base, 'GET', '/api/state')
+    assert.equal(state.json.profile.basic.name, '李四')
+    assert.equal(state.json.profile.items[0].id, r.json.profile.items[0].id)
+  })
+})
+
+test('resumes 导入图片：视觉调用失败（401/403/400/坏 JSON/超时）返回 400 VISION_UNAVAILABLE 且不泄露 Key', async () => {
+  const cases = [
+    {
+      name: '401',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: `Invalid API key ${FAKE_VISION_KEY}` } }), { status: 401 })
+    },
+    {
+      name: '403',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: `Forbidden ${FAKE_VISION_KEY}` } }), { status: 403 })
+    },
+    {
+      name: '400 模型不可用',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ error: { message: 'Model not found or no permission' } }), { status: 400 })
+    },
+    {
+      name: '坏 JSON',
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ choices: [{ message: { content: '这不是 JSON 内容' } }] }), { status: 200 })
+    },
+    {
+      name: '超时',
+      fetchImpl: async () => {
+        const err = new Error('aborted')
+        err.name = 'AbortError'
+        throw err
+      }
+    }
+  ]
+
+  for (const c of cases) {
+    await withLiveImageApp(c.fetchImpl, async (ctx) => {
+      const r = await req(ctx.base, 'POST', '/api/resumes/import', {
+        filename: 'resume.png',
+        base64: PNG_BASE64
+      })
+      assert.equal(r.status, 400, c.name)
+      assert.equal(r.json.error.code, 'VISION_UNAVAILABLE', c.name)
+      assert.ok(r.json.error.message.startsWith('图片简历解析失败：'), c.name)
+      assert.ok(/[\u4e00-\u9fa5]/.test(r.json.error.message), c.name)
+      assert.ok(r.json.error.message.endsWith('请确认 Key 有图片理解模型（如 qwen-vl-plus）权限，或改用 PDF / Word / 粘贴文本。'), c.name)
+      assert.equal(r.json.error.message.includes(FAKE_VISION_KEY), false, `${c.name} 不应泄露完整 Key`)
+      assert.equal(r.text.includes(FAKE_VISION_KEY), false, `${c.name} 响应不应泄露完整 Key`)
+    })
+  }
+
+  // 视觉模型返回合法 JSON 但缺少 profile
+  await withLiveImageApp(
+    async () =>
+      new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ foo: 'bar' }) } }] }), {
+        status: 200
+      }),
+    async (ctx) => {
+      const r = await req(ctx.base, 'POST', '/api/resumes/import', { filename: 'resume.png', base64: PNG_BASE64 })
+      assert.equal(r.status, 400)
+      assert.equal(r.json.error.code, 'VISION_UNAVAILABLE')
+      assert.ok(r.json.error.message.includes('缺少 profile'))
+    }
+  )
 })
 
 test('resumes structure / optimize：mock 返回 source、不落库、不编造事实', async () => {

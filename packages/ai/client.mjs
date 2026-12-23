@@ -1,5 +1,6 @@
 // AI 客户端：有 Key 走 OpenAI 兼容接口（千问），无 Key 走内置确定性 mock
 import { mockRespond } from './mock/index.mjs'
+import { VISION_REQUIRED_MESSAGE } from '../resume/vision.mjs'
 
 export class AIError extends Error {
   constructor(code, message, status = null) {
@@ -99,7 +100,7 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
     if (!hasKey) return { text: true, vision: false, audio: false }
     return {
       text: true,
-      vision: true,
+      vision: Boolean(settings.visionModel && String(settings.visionModel).trim()),
       audio: Boolean(settings.audioModel)
     }
   }
@@ -149,13 +150,13 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
     }
   }
 
-  async function requestCompletion({ settings, messages, json = true, temperature = 0.2, maxTokens, timeout = effectiveTimeout }) {
+  async function requestCompletion({ settings, messages, json = true, model, temperature = 0.2, maxTokens, timeout = effectiveTimeout }) {
     if (!settings.apiKey) {
       throw new AIError('AI_NOT_CONFIGURED', '未配置 API Key，请先在设置中填写千问 API Key', 400)
     }
     const url = `${normalizeBaseUrl(settings.baseUrl)}/chat/completions`
     const body = {
-      model: settings.textModel,
+      model: model || settings.textModel,
       messages,
       temperature
     }
@@ -261,21 +262,42 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
 
     async chat({ task, payload = {}, system, user, json = true } = {}) {
       const settings = readSettings()
+      // 多模态消息（OpenAI content parts 数组）与视觉任务走视觉模型，且不用于 mock 图片识别
+      const isMultimodal = Array.isArray(user)
+      const isVisionTask = task === 'resume.vision' || isMultimodal
       if (!settings.apiKey) {
+        if (isVisionTask) {
+          throw new AIError('VISION_REQUIRED', VISION_REQUIRED_MESSAGE, 400)
+        }
         // 无 Key：确定性模拟，忽略 system/user
         return mockRespond(task, payload)
+      }
+      if (isVisionTask && !String(settings.visionModel || '').trim()) {
+        throw new AIError('VISION_REQUIRED', VISION_REQUIRED_MESSAGE, 400)
       }
       const messages = []
       messages.push({
         role: 'system',
         content: system || '你是 JobFlow 求职工作台的 AI 助手。只输出合法 JSON，不编造用户不存在的经历、数字或技能。'
       })
-      const userContent = user !== undefined && user !== null && String(user).trim()
-        ? String(user)
-        : JSON.stringify(payload && typeof payload === 'object' ? payload : {})
+      let userContent
+      if (isMultimodal) {
+        userContent = user
+      } else {
+        userContent = user !== undefined && user !== null && String(user).trim()
+          ? String(user)
+          : JSON.stringify(payload && typeof payload === 'object' ? payload : {})
+      }
       messages.push({ role: 'user', content: userContent })
 
-      const { content } = await requestCompletion({ settings, messages, json: json !== false })
+      // 视觉模型对 response_format 的支持因厂商/模型而异，视觉任务不传 response_format，
+      // 仍通过提示词约束 + parseJsonLoose 解析 JSON，兼容性更稳。
+      const { content } = await requestCompletion({
+        settings,
+        messages,
+        model: isVisionTask ? settings.visionModel : settings.textModel,
+        json: !isVisionTask && json !== false
+      })
       if (json === false) {
         return { text: content.trim() }
       }

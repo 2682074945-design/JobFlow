@@ -182,6 +182,8 @@ export default {
     let optimizeResult = null;
     let optimizeLoading = false;
     let optimizeBusy = false;
+    let uploadBusy = false;
+    let pasteBusy = false;
 
     // 从 ?id= 参数打开指定简历
     const paramId = ctx.params && ctx.params.get ? ctx.params.get('id') : null;
@@ -252,7 +254,7 @@ export default {
       if (!draft.items.length) {
         return `<div class="empty">
           <p>还没有经历条目</p>
-          <p class="muted">点击上方「+ 教育 / + 工作实习 / + 项目」添加，或在下方粘贴简历文本一键解析。</p>
+          <p class="muted">点击上方「+ 教育 / + 工作实习 / + 项目」添加，或在上方上传已有简历 / 粘贴简历文本一键解析。</p>
         </div>`;
       }
       return draft.items.map((it, idx) => profileItemHtml(it, idx)).join('');
@@ -500,6 +502,65 @@ export default {
       el.innerHTML = loading ? spinner(text || '正在解析…') : escapeHtml(text || '');
     }
 
+    function uploadStatus(text, { loading = false, error = false, success = false } = {}) {
+      const el = q('[data-testid="resume-upload-status"]');
+      if (!el) return;
+      el.classList.toggle('is-loading', Boolean(loading));
+      el.classList.toggle('is-error', Boolean(error));
+      el.classList.toggle('is-success', Boolean(success));
+      if (loading) el.innerHTML = spinner(text || '正在解析…');
+      else el.textContent = text || '';
+    }
+
+    function syncImportBusy() {
+      const busy = uploadBusy || pasteBusy;
+      const uploadBtn = q('[data-testid="resume-upload-btn"]');
+      const uploadInput = q('[data-testid="resume-upload-file"]');
+      const zone = q('[data-testid="resume-upload-dropzone"]');
+      const parseBtn = q('[data-testid="resume-import-parse"]');
+      const textarea = q('[data-testid="resume-import-text"]');
+      if (uploadBtn) uploadBtn.disabled = busy;
+      if (uploadInput) uploadInput.disabled = busy;
+      if (zone) {
+        zone.classList.toggle('is-busy', busy);
+        zone.setAttribute('aria-busy', busy ? 'true' : 'false');
+      }
+      if (parseBtn) parseBtn.disabled = busy;
+      if (textarea) textarea.disabled = busy;
+    }
+
+    function applyImportedProfile(profileRaw) {
+      const profile = normalizeClientProfile(profileRaw);
+      draft = profile;
+      renderProfileFields();
+      renderProfileItems();
+      updatePreview();
+      updateOptimizeBaseHint();
+      return profile;
+    }
+
+    function revealProfileForm() {
+      const card = q('#profile-card');
+      const nameInput = q('#profile-form [data-bind="basic.name"]');
+      if (card && card.scrollIntoView) {
+        try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch { /* ignore */ }
+      }
+      if (nameInput && nameInput.scrollIntoView) {
+        try { nameInput.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch { /* ignore */ }
+      }
+      if (nameInput && typeof nameInput.focus === 'function') {
+        try { nameInput.focus({ preventScroll: true }); } catch {
+          try { nameInput.focus(); } catch { /* ignore */ }
+        }
+      }
+    }
+
+    function triggerUploadPicker() {
+      if (uploadBusy || pasteBusy) return;
+      const input = q('[data-testid="resume-upload-file"]');
+      if (input) input.click();
+    }
+
     /* ------------------------- 业务操作 ------------------------- */
     async function saveProfile(btn) {
       if (btn && btn.disabled) return;
@@ -644,61 +705,74 @@ export default {
         if (ta) ta.focus();
         return;
       }
-      if (btn && btn.disabled) return;
-      if (btn) btn.disabled = true;
+      if (uploadBusy || pasteBusy) return;
+      pasteBusy = true;
+      syncImportBusy();
       importStatus('正在解析简历文本…', true);
       try {
         const res = await api('POST', '/resumes/structure', { text });
-        const profile = normalizeClientProfile(res && res.profile ? res.profile : res);
-        draft = profile;
-        renderProfileFields();
-        if (!editorDraft) updatePreview();
-        updateOptimizeBaseHint();
+        const profile = applyImportedProfile(res && res.profile ? res.profile : res);
         const summary = `已解析：姓名「${profile.basic.name || '未填'}」 · ${profile.skills.length} 项技能 · ${profile.items.length} 段经历`;
         importStatus(summary);
         toast('已解析并填入经历库，请检查内容后点击「保存经历库」', 'success');
+        revealProfileForm();
       } catch (err) {
         importStatus('');
         toast(err.message || '简历解析失败', 'error');
       } finally {
-        if (btn) btn.disabled = false;
+        pasteBusy = false;
+        syncImportBusy();
       }
     }
 
-    async function handleFileImport(file) {
+    async function handleResumeUpload(file) {
       if (!file) return;
+      if (uploadBusy || pasteBusy) return;
       const filename = file.name || 'resume.txt';
-      const lower = filename.toLowerCase();
-      importStatus(`正在读取并解析「${filename}」…`, true);
+      const input = q('[data-testid="resume-upload-file"]');
+      const resetInput = () => { if (input) input.value = ''; };
+      if (file.size > 10 * 1024 * 1024) {
+        const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+        const msg = `文件过大（${sizeMb}MB），请选择 10MB 以内的简历文件`;
+        uploadStatus(msg, { error: true });
+        toast(msg, 'error');
+        resetInput();
+        return;
+      }
+      uploadBusy = true;
+      syncImportBusy();
+      uploadStatus(`正在读取「${filename}」…`, { loading: true });
       try {
-        let body;
-        if (/\.(txt|md|markdown)$/.test(lower)) {
-          const text = await file.text();
-          body = { filename, text };
+        const dataUrl = await readFileAsDataUrl(file);
+        const base64 = String(dataUrl).split(',')[1] || '';
+        if (!base64) throw new Error('文件内容为空或无法读取，请重新选择文件');
+        uploadStatus(`正在解析「${filename}」…`, { loading: true });
+        const imported = await api('POST', '/resumes/import', { filename, base64 });
+        let profileRaw;
+        if (imported && imported.profile && typeof imported.profile === 'object') {
+          // 图片简历：后端已通过图片理解模型直接返回结构化 profile
+          profileRaw = imported.profile;
         } else {
-          const dataUrl = await readFileAsDataUrl(file);
-          const base64 = String(dataUrl).split(',')[1] || '';
-          body = { filename, base64 };
+          const text = imported && imported.text ? String(imported.text) : '';
+          if (!text.trim()) throw new Error('文件内容为空或无法解析');
+          const ta = q('#resume-import-text');
+          if (ta) ta.value = text;
+          uploadStatus(`正在解析「${filename}」…`, { loading: true });
+          const res = await api('POST', '/resumes/structure', { text });
+          profileRaw = res && res.profile ? res.profile : res;
         }
-        const imported = await api('POST', '/resumes/import', body);
-        const text = imported && imported.text ? String(imported.text) : '';
-        if (!text.trim()) throw new Error('文件内容为空或无法解析');
-        const ta = q('#resume-import-text');
-        if (ta) ta.value = text;
-        const res = await api('POST', '/resumes/structure', { text });
-        const profile = normalizeClientProfile(res && res.profile ? res.profile : res);
-        draft = profile;
-        renderProfileFields();
-        if (!editorDraft) updatePreview();
-        const summary = `已解析「${filename}」：${profile.skills.length} 项技能 · ${profile.items.length} 段经历`;
-        importStatus(summary);
-        toast(`已解析「${filename}」并填入经历库，请检查后保存`, 'success');
+        applyImportedProfile(profileRaw);
+        uploadStatus(`已解析『${filename}』，请核对内容后点击『保存经历库』`, { success: true });
+        toast(`已解析『${filename}』并填入经历库，请核对后保存`, 'success');
+        revealProfileForm();
       } catch (err) {
-        importStatus('');
-        toast(err.message || '文件解析失败', 'error');
+        const msg = (err && err.message) || '文件解析失败，请检查文件后重试';
+        uploadStatus(msg, { error: true });
+        toast(msg, 'error');
       } finally {
-        const fileInput = q('[data-testid="resume-import-file"]');
-        if (fileInput) fileInput.value = '';
+        uploadBusy = false;
+        syncImportBusy();
+        resetInput();
       }
     }
 
@@ -818,6 +892,42 @@ export default {
           </div>
         </div>
 
+        <section class="card upload-card" id="resume-upload-card" data-testid="resume-upload-card">
+          <div class="card-head">
+            <div>
+              <h3 class="section-title">上传已有简历</h3>
+              <p class="muted">支持 PDF / Word(.docx) / TXT / Markdown 简历；配置图片理解模型（如 qwen-vl-plus）后支持 JPG/PNG/WebP 截图。文件只在本机解析，不会上传到外部服务器（AI 解析仅发送所需内容）。</p>
+            </div>
+          </div>
+          <div class="resume-dropzone" id="resume-upload-dropzone" data-testid="resume-upload-dropzone" data-action="upload-resume" tabindex="0" aria-label="拖拽简历文件到此处，或点击上传已有简历">
+            <div class="resume-dropzone-icon" aria-hidden="true">${icons.upload}</div>
+            <div class="resume-dropzone-body">
+              <p class="resume-dropzone-title">拖拽简历文件到此处，或点击选择文件</p>
+              <p class="muted">支持 PDF / Word(.docx) / TXT / Markdown；配置视觉模型后支持 JPG / PNG / WebP 截图（单个文件不超过 10MB）</p>
+            </div>
+            <button type="button" class="btn btn-primary" data-action="upload-resume" data-testid="resume-upload-btn">${icons.upload} 上传已有简历</button>
+          </div>
+          <input type="file" class="resume-upload-input" accept=".pdf,.docx,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.gif" data-testid="resume-upload-file" aria-label="选择已有简历文件" hidden>
+          <div class="resume-upload-status" data-testid="resume-upload-status" id="resume-upload-status" role="status" aria-live="polite"></div>
+          <p class="field-hint muted">解析结果只会填入下方「个人经历库」草稿，请核对内容后点击「保存经历库」；不会自动保存。</p>
+        </section>
+
+        <section class="card paste-card" id="paste-import-card">
+          <div class="import-panel">
+            <h4 class="form-section-title">或粘贴简历文本导入</h4>
+            <p class="muted">没有文件或遇到扫描件？可以直接粘贴简历纯文本，AI 会解析成经历库草稿并填入下方表单，确认内容后点击「保存经历库」。</p>
+            <label class="field">
+              <span class="label">简历纯文本</span>
+              <textarea class="textarea" id="resume-import-text" data-testid="resume-import-text" rows="5" placeholder="例如：&#10;林小满&#10;前端开发工程师 · 杭州 · linxiaoman@example.com&#10;个人简介：3 年前端开发经验……&#10;教育背景：江州大学 计算机科学与技术 2018-09 - 2022-06&#10;工作经历：星河科技有限公司 前端开发工程师 2022-07 - 至今&#10;- 负责商家运营后台开发……"></textarea>
+            </label>
+            <div class="row import-actions">
+              <button type="button" class="btn btn-primary" data-action="import-parse" data-testid="resume-import-parse">${icons.sparkles} 解析并填入经历库</button>
+              <span class="import-status" id="import-status" role="status" aria-live="polite"></span>
+            </div>
+            <p class="field-hint muted">文件只在本机解析；演示模式仅支持 .txt / .md 文本上传，也可以直接粘贴文本解析。</p>
+          </div>
+        </section>
+
         <section class="card profile-card" id="profile-card">
           <div class="card-head">
             <div>
@@ -828,24 +938,6 @@ export default {
           <form class="profile-form" data-testid="profile-form" id="profile-form" novalidate autocomplete="off">
             <div id="profile-fields">${profileFieldsHtml()}</div>
           </form>
-
-          <div class="import-panel">
-            <h4 class="form-section-title">从文本导入简历</h4>
-            <p class="muted">粘贴简历纯文本，AI 会解析成经历库草稿并填入上方表单，确认内容后点击「保存经历库」。</p>
-            <label class="field">
-              <span class="label">简历纯文本</span>
-              <textarea class="textarea" id="resume-import-text" data-testid="resume-import-text" rows="6" placeholder="例如：&#10;林小满&#10;前端开发工程师 · 杭州 · linxiaoman@example.com&#10;个人简介：3 年前端开发经验……&#10;教育背景：江州大学 计算机科学与技术 2018-09 - 2022-06&#10;工作经历：星河科技有限公司 前端开发工程师 2022-07 - 至今&#10;- 负责商家运营后台开发……"></textarea>
-            </label>
-            <div class="row import-actions">
-              <button type="button" class="btn btn-primary" data-action="import-parse" data-testid="resume-import-parse">${icons.sparkles} 解析并填入经历库</button>
-              <label class="btn btn-ghost file-btn">
-                ${icons.upload} 上传 .txt / .md / .docx / .pdf
-                <input type="file" accept=".txt,.md,.markdown,.docx,.pdf" data-testid="resume-import-file" aria-label="上传简历文件">
-              </label>
-              <span class="import-status" id="import-status" role="status" aria-live="polite"></span>
-            </div>
-            <p class="field-hint muted">文件只在本机解析；演示模式下仅支持 .txt / .md 纯文本，可直接粘贴文本。</p>
-          </div>
         </section>
 
         <section class="card versions-card">
@@ -898,12 +990,17 @@ export default {
 
     /* ------------------------- 事件绑定 ------------------------- */
     const onClick = (e) => {
+      if (e.target && e.target.closest && e.target.closest('input[type="file"]')) return;
       const target = e.target && e.target.closest ? e.target.closest('[data-action]') : null;
       if (!target || !container.contains(target)) return;
       const action = target.dataset.action;
       const idx = target.dataset.index !== undefined ? Number(target.dataset.index) : -1;
       switch (action) {
         case 'save-profile': saveProfile(target); break;
+        case 'upload-resume':
+          e.preventDefault();
+          triggerUploadPicker();
+          break;
         case 'add-item':
           e.preventDefault();
           addProfileItem(target.dataset.type || 'experience');
@@ -1010,9 +1107,9 @@ export default {
     const onChange = (e) => {
       const t = e.target;
       if (!t) return;
-      if (t.matches && t.matches('[data-testid="resume-import-file"]')) {
+      if (t.matches && t.matches('[data-testid="resume-upload-file"]')) {
         const file = t.files && t.files[0];
-        if (file) handleFileImport(file);
+        if (file) handleResumeUpload(file);
         return;
       }
       const bind = t.dataset ? t.dataset.bind : '';
@@ -1047,6 +1144,46 @@ export default {
     container.addEventListener('input', onInput, { signal });
     container.addEventListener('change', onChange, { signal });
     container.addEventListener('submit', onSubmit, { signal });
+
+    const onKeydown = (e) => {
+      const t = e.target;
+      if (!t || t.getAttribute('data-testid') !== 'resume-upload-dropzone') return;
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        triggerUploadPicker();
+      }
+    };
+    container.addEventListener('keydown', onKeydown, { signal });
+
+    // 上传区拖拽交互 + 阻止浏览器直接打开拖入的文件
+    const dropzone = q('[data-testid="resume-upload-dropzone"]');
+    if (dropzone) {
+      const setDragging = (on) => dropzone.classList.toggle('is-dragover', Boolean(on));
+      dropzone.addEventListener('dragenter', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        setDragging(true);
+      }, { signal });
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+        setDragging(true);
+      }, { signal });
+      dropzone.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        const related = e.relatedTarget;
+        if (!related || !dropzone.contains(related)) setDragging(false);
+      }, { signal });
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        setDragging(false);
+        const files = e.dataTransfer && e.dataTransfer.files;
+        const file = files && files[0];
+        if (file) handleResumeUpload(file);
+      }, { signal });
+    }
+    window.addEventListener('dragover', (e) => { e.preventDefault(); }, { signal });
+    window.addEventListener('drop', (e) => { e.preventDefault(); }, { signal });
 
     // 将清理句柄挂在本视图根节点上：即使同视图连续切换路由，也不会误伤新挂载的监听器
     const viewRoot = container.querySelector('.resume-view');

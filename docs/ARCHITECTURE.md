@@ -13,14 +13,14 @@ JobFlow/
 │   ├── http-utils.mjs           # 迷你路由器、JSON 读写、统一错误响应、请求体 10MB 限制
 │   ├── store.mjs                # 分区 JSON 存储（原子写入）、settings 读写、导出/导入
 │   ├── ai.mjs                   # 基于 store 创建 AI 客户端（live / mock）
-│   ├── parsers.mjs              # txt / md / docx（mammoth）/ pdf（pdfjs-dist）文本提取
+│   ├── parsers.mjs              # txt / md / docx（mammoth）/ pdf（pdfjs-dist）文本提取与图片简历识别
 │   └── routes/                  # 路由模块，统一 export function register(router, ctx)
 │       ├── index.mjs            # 汇总注册全部路由
 │       ├── settings.mjs         # GET/PUT /api/settings、连接测试
 │       ├── profile.mjs          # PUT /api/profile
 │       ├── resumes.mjs          # 简历导入、结构化、优化、CRUD
 │       ├── data.mjs             # 导出/导入备份
-│       ├── jobs.mjs             # 岗位解析、CRUD、匹配分析、定制简历、话术
+│       ├── jobs.mjs             # 岗位解析、岗位截图识别、CRUD、匹配分析、定制简历、话术
 │       ├── applications.mjs     # 投递 CRUD、阶段推进、快照锁定、面试轮次
 │       ├── analytics.mjs        # 求职统计与周报
 │       ├── interviews.mjs       # 模拟面试会话、作答、反问、结束、复练
@@ -34,8 +34,8 @@ JobFlow/
 │   │       ├── resume.mjs       # resume.structure / optimize / tailor
 │   │       ├── jobs.mjs         # job.parse / analyze / greeting、analytics.weekly
 │   │       └── interview.mjs    # interview.start / evaluate / next / reverse / report、review.extract / analyze
-│   ├── resume/                  # 简历规则、事实约束校验、优化/定制兜底
-│   ├── jobs/                    # JD 解析、匹配分析、定制简历、话术
+│   ├── resume/                  # 简历规则、事实约束校验、优化/定制兜底、图片简历视觉解析提示词与错误摘要
+│   ├── jobs/                    # JD 解析、岗位截图视觉提示词/字段清洗、匹配分析、定制简历、话术
 │   ├── interview/               # 面试引擎（出题、评估、报告聚合、复练）
 │   ├── knowledge/               # 面试题库与知识点
 │   └── analytics/               # 漏斗 ever/current、方向/简历版本/面试统计、周报
@@ -59,7 +59,7 @@ JobFlow/
 │       └── settings.js
 ├── examples/demo-data.json      # 纯虚构演示数据集（演示站与本地示例使用）
 ├── docs/                        # 文档 + 由 build:demo 生成的演示静态站（不手改构建产物）
-├── apps/extension/              # 可选的 Chrome MV3 岗位采集扩展（零构建）
+├── apps/extension/              # 可选的 Chrome MV3 岗位采集扩展 v2.1（零构建，可配置工作台地址）
 ├── scripts/
 │   ├── start.mjs                # 启动脚本（依赖检查、启动服务、自动开浏览器）
 │   ├── build-demo.mjs           # 构建 docs/ 静态演示站
@@ -112,7 +112,9 @@ JobFlow/
 | `resume.structure` | `{ text }` | `{ profile }` |
 | `resume.optimize` | `{ profile, mode, job? }` | `{ name, content, changes[] }` |
 | `resume.tailor` | `{ profile, job, mode }` | `{ name, content, changes[] }` |
+| `resume.vision` | `{ filename }`（多模态图片简历，system/user 由路由构造） | `{ profile }` |
 | `job.parse` | `{ text }` | `{ fields{title,company,location,salary,keywords,responsibilities,requirements,skills} }` |
+| `job.vision` | `{ filename }`（多模态岗位截图，system/user 由路由构造） | `{ fields{title,company,location,salary,jdText,keywords,responsibilities,requirements,skills} }` |
 | `job.analyze` | `{ job, profile }` | `{ analysis }` |
 | `job.greeting` | `{ job, profile }` | `{ text, tips }` |
 | `analytics.weekly` | `{ stats }` | `{ summary, suggestions }` |
@@ -125,6 +127,8 @@ JobFlow/
 | `review.analyze` | `{ items, job? }` | `{ analysis }` |
 
 mock 实现按领域拆分在 `packages/ai/mock/resume.mjs`、`jobs.mjs`、`interview.mjs` 中，由 `index.mjs` 合并导出 `handlers`。自动化测试全程 mock，不访问真实付费接口。
+
+- **视觉任务限制**：`resume.vision`（图片简历）与 `job.vision`（岗位截图）仅在 live 模式且配置了视觉模型（`visionModel`，如 `qwen-vl-plus`）时调用多模态 `chat/completions`（中文提示词 + `image_url` data URL）；mock 模式或缺少视觉能力时直接返回 400 `VISION_REQUIRED` 中文提示，不调用模型。图片仅在本机内存中处理、不落盘；错误摘要会脱敏 Key；提示词与字段清洗位于 `packages/resume/vision.mjs` 与 `packages/jobs/vision.mjs`。
 
 ---
 
@@ -140,16 +144,17 @@ mock 实现按领域拆分在 `packages/ai/mock/resume.mjs`、`jobs.mjs`、`inte
 | `PUT /api/settings` | `{ apiKey?, clearKey?, provider?, baseUrl?, textModel?, visionModel?, audioModel? }` | `publicSettings` |
 | `POST /api/settings/test` | `{}` | `{ ok:true, text:{ok,message}, vision:{ok,message}, audio:{ok,message} }` |
 | `PUT /api/profile` | `{ profile }` | `{ profile }` |
-| `POST /api/resumes/import` | `{ filename, text?, base64? }` | `{ filename, text, chars }` |
-| `POST /api/resumes/structure` | `{ text }` | `{ profile }` |
+| `POST /api/resumes/import` | `{ filename, text?, base64? }`（文本/文档：.txt/.md/.json/.docx/.pdf；图片简历：.png/.jpg/.jpeg/.webp/.gif 或 `data:image/...` base64） | 文本/文档：`{ filename, text, chars }`；图片简历（live 模式 + 视觉模型）：`{ filename, kind:'image', text, chars, profile }`；图片未配置视觉模型返回 400 `VISION_REQUIRED` |
+| `POST /api/resumes/structure` | `{ text }` | `{ profile, source }` |
 | `POST /api/resumes/optimize` | `{ profile, mode, jobId? }` | `{ name, content, changes }` |
 | `GET /api/resumes` | — | `{ resumes }` |
 | `POST /api/resumes` | `{ name, kind, content, jobId?, note? }` | `{ resume }` |
 | `PUT /api/resumes/:id` | `{ name?, content?, note? }` | `{ resume }` |
 | `DELETE /api/resumes/:id` | — | `{ ok:true }` |
 | `POST /api/jobs/parse` | `{ text }` | `{ fields }` |
+| `POST /api/jobs/parse-image` | `{ filename, base64 }`（岗位截图：.png/.jpg/.jpeg/.webp/.gif 或 `data:image/...` base64） | `{ fields }`；仅 live 模式 + 视觉模型可用，否则返回 400 `VISION_REQUIRED` 中文提示；非图片格式返回 400 `UNSUPPORTED_FILE` |
 | `GET /api/jobs` | — | `{ jobs }` |
-| `POST /api/jobs` | `{ jdText, title?, company?, location?, salary?, url?, source? }` | `{ job }` |
+| `POST /api/jobs` | `{ jdText, title?, company?, location?, salary?, url?, source?, parsed? }`（`source` 可为 `manual`/`paste`/`extension`/`demo`，扩展采集使用 `extension`；`parsed` 可覆盖手工修正后的解析字段） | `{ job }` |
 | `PUT /api/jobs/:id` | `{ title?, company?, location?, salary?, jdText?, url?, priority?, notes? }` | `{ job }` |
 | `DELETE /api/jobs/:id` | — | `{ ok:true }` |
 | `POST /api/jobs/:id/analyze` | `{ resumeId? }` | `{ analysis }` |
@@ -196,10 +201,12 @@ mock 实现按领域拆分在 `packages/ai/mock/resume.mjs`、`jobs.mjs`、`inte
 
 `apps/extension/` 是零构建的 Manifest V3 扩展，与主站完全解耦：
 
-- **权限**：`activeTab`、`scripting`、`storage`；`host_permissions` 仅 `http://127.0.0.1:4173/*` 与 `https://www.zhipin.com/*`。
-- **文件**：`manifest.json`（v2.0.0，中文名称/描述）、`popup.html`、`popup.css`、`popup.js`、`extract-job.js`。
-- **流程**：用户点击「读取当前岗位」→ `chrome.scripting.executeScript({ files: ['extract-job.js'] })` 读取当前标签页可见的标题/公司/地点/薪资/JD（BOSS 详情页与搜索页选择器 + JSON-LD/通用选择器兜底）→ 预览可编辑 → 用户点击「保存到 JobFlow」→ `POST http://127.0.0.1:4173/api/jobs`（`source: 'extension'`）→ 成功提示与跳转 `#/jobs`；失败提示可重试。
-- **概况与入口**：`GET /api/state` 显示本机岗位/投递/面试/Offer 统计与最近投递；快捷打开 `#/jobs`、`#/applications`、`#/dashboard`。
+- **权限**：`activeTab`、`scripting`、`storage`；`host_permissions` 为 `http://127.0.0.1/*`、`http://localhost/*`（覆盖任意端口）与 `https://www.zhipin.com/*`。
+- **文件**：`manifest.json`（v2.1.0，中文名称/描述）、`popup.html`、`popup.css`、`popup.js`、`extract-job.js`。
+- **可配置工作台地址**：默认 `http://127.0.0.1:4173`，保存在 `chrome.storage.local` 的 `workbenchBase`；弹窗右上角齿轮「设置」可改为任意 `http://`/`https://` 合法本机地址（如 `http://127.0.0.1:4180`），保存后立即重新检测 `/api/health` 与 `/api/state`，无需修改扩展代码。
+- **流程**：用户点击「读取当前岗位」→ `chrome.scripting.executeScript({ files: ['extract-job.js'] })` 读取当前标签页可见的标题/公司/地点/薪资/JD（BOSS 详情页与搜索页选择器 + JSON-LD/通用选择器兜底）→ 预览可编辑 → 用户点击「保存到 JobFlow」→ `POST ${workbenchBase}/api/jobs`（`source: 'extension'`）→ 成功提示、岗位标题与「在工作台查看该岗位」跳转 `${workbenchBase}/#/jobs?id=<id>`；失败区分网络/端口/HTTP 错误并支持重试。
+- **概况与最近岗位**：`GET /api/health` 显示连接状态与 AI 模式；`GET /api/state` 显示岗位/投递/面试/Offer 统计、最近投递与最近 5 条 `source === 'extension'` 的岗位（点击可直达 `#/jobs?id=<id>`）；快捷打开工作台、岗位中心、投递看板。
+- **工作台联动流程**：扩展写入 `/api/jobs`（`source: 'extension'`）后，打开中的岗位中心通过窗口 `focus` / `visibilitychange` 与约 5 秒轮询调用 `ctx.refresh()`（`GET /api/state`）比较 jobs 签名；发现新岗位后只刷新列表、详情与插件面板（保留左侧新增岗位表单草稿），显示「浏览器扩展」来源徽章、更新插件导入计数并 toast 提示，无需手动刷新页面。演示模式不轮询，`mock-backend.js` 对 `/jobs/parse-image` 返回演示限制错误。
 - **边界**：不接触 API Key，不读取聊天/历史/整页源码，不自动发送消息或投递；未安装扩展不影响网页任何功能。
 
 ---

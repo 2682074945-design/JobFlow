@@ -2201,10 +2201,22 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       }
       if (id === 'import' && method === 'POST' && seg.length === 2) {
         const filename = str(body.filename) || 'resume.txt';
+        const lower = filename.toLowerCase();
+        const extMatch = lower.match(/(\.[a-z0-9]+)$/);
+        const ext = extMatch ? extMatch[1] : '';
+        const DEMO_LIMIT_MSG = '演示模式仅支持 .txt / .md 文本简历；本地部署版支持 PDF / Word / 图片简历，请到本地运行体验';
         let text = str(body.text);
+        if (['.pdf', '.docx', '.png', '.jpg', '.jpeg', '.webp', '.gif'].includes(ext)) {
+          throw pushError(400, 'DEMO_UNSUPPORTED_FORMAT', DEMO_LIMIT_MSG);
+        }
+        if (ext === '.json') {
+          throw pushError(400, 'DEMO_UNSUPPORTED_FORMAT', '演示模式不支持 .json 简历文件；请使用 .txt / .md 文本简历，或直接粘贴简历文本');
+        }
+        if (ext && !['.txt', '.md', '.markdown'].includes(ext)) {
+          throw pushError(400, 'DEMO_UNSUPPORTED_FORMAT', `演示模式不支持 ${ext} 简历文件；请使用 .txt / .md 文本简历，或直接粘贴简历文本`);
+        }
         if (!text && body.base64) {
-          const lower = filename.toLowerCase();
-          if (/\.(txt|md|markdown|json)$/.test(lower)) {
+          if (['.txt', '.md', '.markdown', ''].includes(ext)) {
             try {
               const bin = typeof atob === 'function' ? atob(str(body.base64)) : Buffer.from(str(body.base64), 'base64').toString('binary');
               const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
@@ -2213,7 +2225,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
               throw pushError(400, 'IMPORT_FAILED', '演示模式无法解码该文本文件，请直接粘贴简历文本');
             }
           } else {
-            throw pushError(400, 'DEMO_UNSUPPORTED_FORMAT', '演示模式暂不支持解析 docx / pdf 文件，请直接粘贴简历纯文本');
+            throw pushError(400, 'DEMO_UNSUPPORTED_FORMAT', DEMO_LIMIT_MSG);
           }
         }
         if (!text.trim()) throw pushError(400, 'TEXT_REQUIRED', '简历内容为空，请粘贴文本或选择 .txt / .md 文件');
@@ -2316,6 +2328,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         const text = str(body.text).trim();
         if (!text) throw pushError(400, 'TEXT_REQUIRED', '请先粘贴岗位 JD 文本');
         return jobParse({ text });
+      }
+      if (id === 'parse-image' && method === 'POST' && seg.length === 2) {
+        throw pushError(
+          400,
+          'VISION_REQUIRED',
+          '演示模式不支持岗位截图识别；本地部署并配置支持图片理解的模型（如 qwen-vl-plus）后可用。也可以直接粘贴岗位 JD 文本体验解析，或安装浏览器插件采集岗位。'
+        );
       }
       if (seg.length === 2 && id && method === 'PUT') {
         const job = findJob(id);

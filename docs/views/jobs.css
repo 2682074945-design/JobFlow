@@ -101,6 +101,311 @@
   word-break: break-word;
 }
 
+/* ---------- 浏览器插件联动面板 ---------- */
+.jobs-plugin-card {
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  background: linear-gradient(135deg, #fffdfb 0%, #fff7f1 100%);
+  border: 1px solid var(--c-border);
+}
+
+.jobs-view .jobs-plugin-head .section-title-row {
+  justify-content: flex-start;
+  margin-bottom: 4px;
+}
+
+.jobs-plugin-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #5f5047;
+}
+
+.jobs-view .jobs-code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: #f4ece7;
+  color: #6b5b52;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.jobs-plugin-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  gap: 14px 20px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--c-border);
+}
+
+.jobs-plugin-label {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #5f5047;
+}
+
+.jobs-plugin-steps {
+  margin: 0;
+  padding-left: 19px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #5f5047;
+}
+
+.jobs-plugin-steps li::marker {
+  color: var(--c-primary);
+  font-weight: 700;
+}
+
+.jobs-plugin-info {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.jobs-plugin-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 12.5px;
+}
+
+.jobs-plugin-row .jobs-plugin-label {
+  margin: 0;
+}
+
+.jobs-plugin-url {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--c-border);
+  background: #fff;
+  color: var(--c-primary-strong);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  word-break: break-all;
+}
+
+.jobs-plugin-url-tip {
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.jobs-plugin-count-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.jobs-plugin-count {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--c-primary-strong);
+}
+
+.jobs-plugin-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jobs-plugin-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jobs-plugin-recent-item {
+  appearance: none;
+  -webkit-appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  text-align: left;
+  font: inherit;
+  color: var(--c-text);
+  background: #fff;
+  border: 1px solid var(--c-border);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.jobs-plugin-recent-item:hover {
+  border-color: var(--c-accent);
+  background: #fff7f1;
+}
+
+.jobs-plugin-recent-item:focus-visible {
+  outline: none;
+  border-color: var(--c-primary);
+  box-shadow: 0 0 0 3px rgba(255, 122, 69, 0.16);
+}
+
+.jobs-plugin-recent-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.jobs-plugin-recent-company {
+  font-size: 12px;
+  color: #6b5b52;
+  min-width: 0;
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+.jobs-plugin-recent-time {
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.jobs-plugin-empty {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.jobs-plugin-demo-note {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--c-warn-weak);
+  color: #a36612;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.jobs-plugin-sync-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* ---------- 上传岗位截图 ---------- */
+.jobs-screenshot-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px dashed var(--c-accent);
+  border-radius: 12px;
+  background: #fffaf6;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+
+.jobs-add-card.is-dragover .jobs-screenshot-box {
+  border-color: var(--c-primary);
+  border-style: solid;
+  background: var(--c-primary-weak);
+  box-shadow: 0 0 0 3px rgba(255, 122, 69, 0.14);
+}
+
+.jobs-screenshot-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.jobs-screenshot-copy {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.jobs-screenshot-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #5f5047;
+}
+
+.jobs-screenshot-hint {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--c-muted);
+  word-break: break-word;
+}
+
+.jobs-screenshot-btn {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.jobs-screenshot-input {
+  display: none;
+}
+
+.jobs-screenshot-status {
+  margin: 0;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: #f7f0eb;
+  color: #6b5b52;
+  font-size: 12px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.jobs-screenshot-status-reading,
+.jobs-screenshot-status-recognizing {
+  background: var(--c-info-weak);
+  color: var(--c-info);
+}
+
+.jobs-screenshot-status-success {
+  background: var(--c-success-weak);
+  color: #1f7a53;
+}
+
+.jobs-screenshot-status-error {
+  background: var(--c-danger-weak);
+  color: #b33434;
+}
+
+.jobs-add-card.is-screenshot-busy .jobs-screenshot-box {
+  opacity: 0.92;
+}
+
+.jobs-add-card.is-screenshot-busy .jobs-add-form {
+  cursor: progress;
+}
+
+/* ---------- 来源徽章 ---------- */
+.jobs-view .badge-extension {
+  background: var(--c-info-weak);
+  color: #2c5fae;
+}
+
+.job-item-source-row {
+  display: inline-flex;
+  margin-top: 3px;
+}
+
+.job-item-source-row .badge {
+  font-size: 11px;
+  padding: 2px 7px;
+}
+
 .jobs-parsed {
   display: flex;
   flex-direction: column;
@@ -680,6 +985,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .jobs-plugin-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .job-list {
     max-height: none;
   }
@@ -714,6 +1023,19 @@
   }
 
   .jobs-add-actions .btn {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .jobs-screenshot-row {
+    align-items: stretch;
+  }
+
+  .jobs-screenshot-copy {
+    flex-basis: 100%;
+  }
+
+  .jobs-screenshot-btn {
     flex: 1 1 auto;
     justify-content: center;
   }

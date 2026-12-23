@@ -14,7 +14,10 @@ import {
   createReporter,
   createScenario,
   getFreePort,
+  listExpectedResourceErrors,
   launchBrowser,
+  takeExpectedResourceErrors,
+  TINY_PNG_BASE64,
   waitForText,
   waitResponse,
   waitResponseOk,
@@ -58,6 +61,21 @@ const LOCAL_RESUME_TEXT = [
   '项目经历',
   '小满模拟面试助手 项目负责人 2023-09 - 2023-12',
   '- 设计 6 类面试题型与五维评分报告，邀请 15 位同学试用，报告生成成功率达到 96%',
+].join('\n');
+
+const LOCAL_UPLOAD_RESUME_TEXT = [
+  '上传测试用户',
+  '求职方向：AI 产品经理',
+  '所在城市：杭州',
+  '邮箱：upload-test@example.com',
+  '个人简介：3 年产品经验，熟悉需求分析、数据分析与 Prompt 工程。',
+  '专业技能：需求分析，数据分析，Prompt 工程，用户研究',
+  '教育背景',
+  '江州大学 信息管理与信息系统 本科 2018-09 - 2022-06',
+  '- 主修数据库原理与统计学，GPA 3.7/4.0',
+  '工作经历',
+  '星河示例科技有限公司 AI 产品经理 2022-07 - 至今',
+  '- 负责 AI 产品需求分析与 PRD 撰写，推动大模型能力落地',
 ].join('\n');
 
 const LOCAL_TRANSCRIPT = [
@@ -230,6 +248,45 @@ async function runLocalScenario({ browser, reporter }) {
     });
     if (scenario.failed) return;
 
+    /* ------------------------------ 2b. 上传已有简历 ------------------------------ */
+    await scenario.step('简历页：上传已有简历 .txt → 自动解析填入经历库 → 保存', async () => {
+      const errStart = errors.length;
+      await waitVisible(page, '[data-testid="resume-upload-btn"]');
+      await page.waitForSelector('[data-testid="resume-upload-file"]', { state: 'attached', timeout: 5000 });
+      const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-e2e-upload-'));
+      const uploadFile = path.join(uploadDir, '上传测试简历.txt');
+      fs.writeFileSync(uploadFile, LOCAL_UPLOAD_RESUME_TEXT, 'utf8');
+      try {
+        const importResp = waitResponse(page, 'POST', '/api/resumes/import');
+        const structResp = waitResponse(page, 'POST', '/api/resumes/structure');
+        await page.locator('[data-testid="resume-upload-file"]').setInputFiles(uploadFile);
+        await waitResponseOk(importResp, '上传已有简历');
+        await waitResponseOk(structResp, '解析上传的简历文本');
+        await waitForText(page, '[data-testid="resume-upload-status"]', /已解析.*保存经历库/);
+        const statusText = (await page.locator('[data-testid="resume-upload-status"]').innerText()).trim();
+        assert.ok(
+          statusText.includes('上传测试简历.txt') && statusText.includes('保存经历库'),
+          `上传状态应提示已解析文件并请核对保存，实际：${statusText}`
+        );
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="profile-form"] [data-bind="basic.name"]');
+          return el && el.value === '上传测试用户';
+        }, null, { timeout: 10000 });
+        const uploadName = await page.locator('[data-testid="profile-form"] [data-bind="basic.name"]').inputValue();
+        assert.equal(uploadName, '上传测试用户', '上传解析后姓名应填入经历库');
+        const uploadTitle = await page.locator('[data-testid="profile-form"] [data-bind="basic.title"]').inputValue();
+        assert.ok(uploadTitle.includes('AI 产品经理'), `上传解析后求职方向应为 AI 产品经理，实际：${uploadTitle}`);
+        const saveUploadedResp = waitResponse(page, 'PUT', '/api/profile');
+        await page.locator('[data-testid="profile-save"]').click();
+        await waitResponseOk(saveUploadedResp, '保存上传解析后的经历库');
+        await waitForText(page, '[data-testid="toast"]', /已保存|经历库/);
+        assertNoNewErrors(errors, errStart, '上传已有简历');
+      } finally {
+        try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+    });
+    if (scenario.failed) return;
+
     /* ------------------------------ 3. 岗位页 ------------------------------ */
     await scenario.step('岗位页：粘贴 JD 解析保存 → 匹配分析出现分数 → 生成定制简历 → 打招呼话术', async () => {
       const errStart = errors.length;
@@ -275,6 +332,140 @@ async function runLocalScenario({ browser, reporter }) {
       const greetingText = (await page.locator('[data-testid="job-greeting-text"]').innerText()).trim();
       assert.ok(greetingText.length >= 10, `打招呼话术内容过短：${greetingText}`);
       assertNoNewErrors(errors, errStart, '岗位页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 3b. 岗位截图与插件面板 ------------------------------ */
+    await scenario.step('岗位页：插件面板与工作台地址可见；上传岗位截图提示需配置视觉模型且保留草稿', async () => {
+      const errStart = errors.length;
+      await waitVisible(page, '[data-testid="plugin-panel"]');
+      await waitVisible(page, '[data-testid="plugin-workbench-url"]');
+      const workbenchUrl = (await page.locator('[data-testid="plugin-workbench-url"]').innerText()).trim();
+      assert.equal(workbenchUrl, baseUrl, `插件面板工作台地址应为当前服务 origin，实际：${workbenchUrl}`);
+      await waitVisible(page, '[data-testid="plugin-job-count"]');
+      const beforeCount = Number((await page.locator('[data-testid="plugin-job-count"]').innerText()).trim());
+      assert.equal(beforeCount, 0, `初始插件导入岗位数应为 0，实际：${beforeCount}`);
+
+      const draftJd = '截图上传前已填写的岗位 JD 草稿：负责 AI 产品需求分析与 PRD 撰写。';
+      const draftTitle = '截图前草稿岗位';
+      await page.locator('[data-testid="job-add-text"]').fill(draftJd);
+      await page.locator('[data-testid="job-add-title"]').fill(draftTitle);
+
+      const shotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-e2e-jobshot-'));
+      const shotFile = path.join(shotDir, '岗位截图.png');
+      fs.writeFileSync(shotFile, Buffer.from(TINY_PNG_BASE64, 'base64'));
+      try {
+        const imageRespPromise = waitResponse(page, 'POST', '/api/jobs/parse-image');
+        await page.locator('[data-testid="job-screenshot-file"]').setInputFiles(shotFile);
+        const imageResp = await imageRespPromise;
+        assert.equal(imageResp.status(), 400, `模拟模式岗位截图接口应返回 400，实际 HTTP ${imageResp.status()}`);
+        let imageBody = {};
+        try { imageBody = await imageResp.json(); } catch { imageBody = {}; }
+        const errCode = imageBody && imageBody.error ? imageBody.error.code : '';
+        const errMsg = imageBody && imageBody.error ? String(imageBody.error.message || '') : '';
+        assert.equal(errCode, 'VISION_REQUIRED', `接口错误码应为 VISION_REQUIRED，实际：${errCode}`);
+        assert.ok(/需要配置支持图片理解的模型/.test(errMsg), `接口应返回中文视觉模型提示，实际：${errMsg}`);
+
+        await waitForText(page, '[data-testid="job-screenshot-status"]', /需要配置支持图片理解的模型/);
+        const shotStatus = (await page.locator('[data-testid="job-screenshot-status"]').innerText()).trim();
+        assert.ok(
+          shotStatus.includes('识别失败') && shotStatus.includes('qwen-vl-plus'),
+          `截图状态行应展示中文错误提示，实际：${shotStatus}`
+        );
+
+        // Chrome 会把该 400 fetch 记为一条资源级 console error：仅提取并移除这一条预期错误，其它错误照常失败
+        const expectedMatcher = /status of 400.*\/api\/jobs\/parse-image/;
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline && listExpectedResourceErrors(errors, expectedMatcher).length < 1) {
+          await sleep(50);
+        }
+        const matched = takeExpectedResourceErrors(errors, expectedMatcher);
+        assert.equal(
+          matched.length,
+          1,
+          `应仅出现一次岗位截图上传的预期 400 资源错误，实际 ${matched.length} 条：${matched.join(' | ') || '（无）'}`
+        );
+
+        assert.equal(await page.locator('[data-testid="job-add-text"]').inputValue(), draftJd, '截图识别失败后原 JD 草稿应保留');
+        assert.equal(await page.locator('[data-testid="job-add-title"]').inputValue(), draftTitle, '截图识别失败后原岗位名称草稿应保留');
+        assertNoNewErrors(errors, errStart, '岗位截图上传');
+      } finally {
+        try { fs.rmSync(shotDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 3c. 插件自动刷新联动 ------------------------------ */
+    await scenario.step('岗位页：插件导入岗位自动刷新显示来源徽章、计数增加并保留新增表单草稿', async () => {
+      const errStart = errors.length;
+      const draftJd = '插件导入期间保留的新增岗位 JD 草稿：负责 AI 产品需求分析与 PRD 撰写。';
+      const draftTitle = '新增表单草稿岗位';
+      await page.locator('[data-testid="job-add-text"]').fill(draftJd);
+      await page.locator('[data-testid="job-add-title"]').fill(draftTitle);
+      const beforeCount = Number((await page.locator('[data-testid="plugin-job-count"]').innerText()).trim());
+
+      const extJd = [
+        '岗位：插件导入测试岗',
+        '公司：插件示例科技',
+        '工作地点：杭州',
+        '薪资：18k-28k',
+        '岗位职责：',
+        '1. 负责招聘网站岗位信息采集与结构化；',
+        '任职要求：',
+        '1. 熟悉 JavaScript、Chrome 扩展与页面解析。',
+      ].join('\n');
+      const createResp = await fetch(`${baseUrl}/api/jobs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jdText: extJd,
+          title: '插件导入测试岗',
+          company: '插件示例科技',
+          location: '杭州',
+          salary: '18k-28k',
+          source: 'extension',
+        }),
+      });
+      assert.equal(createResp.ok, true, `模拟插件写入岗位失败：HTTP ${createResp.status}`);
+      const created = await createResp.json();
+      assert.equal(
+        created && created.job && created.job.source,
+        'extension',
+        '通过插件接口创建的岗位 source 应为 extension'
+      );
+
+      // 不刷新页面，等待 ≤8s 让岗位页自动轮询刷新
+      await page.waitForFunction(() => {
+        const items = Array.from(document.querySelectorAll('[data-testid="job-item"]'));
+        return items.some((el) => {
+          const text = el.textContent || '';
+          return text.includes('插件导入测试岗') && text.includes('插件示例科技');
+        });
+      }, null, { timeout: 8000 });
+      const extItem = page.locator('[data-testid="job-item"]', { hasText: '插件示例科技' }).first();
+      const extItemText = await extItem.innerText();
+      assert.ok(extItemText.includes('浏览器扩展'), `新岗位应显示「浏览器扩展」来源标记，实际：${extItemText.slice(0, 160)}`);
+      const badge = extItem.locator('[data-testid="job-source-badge"]');
+      assert.ok((await badge.count()) >= 1, '新岗位应包含 job-source-badge');
+      assert.ok((await badge.first().innerText()).includes('浏览器扩展'), 'job-source-badge 文本应包含「浏览器扩展」');
+
+      await page.waitForFunction((expected) => {
+        const el = document.querySelector('[data-testid="plugin-job-count"]');
+        return el && Number(String(el.textContent || '').trim()) === expected;
+      }, beforeCount + 1, { timeout: 8000 });
+      const afterCount = Number((await page.locator('[data-testid="plugin-job-count"]').innerText()).trim());
+      reporter.log(`  插件导入岗位计数：${beforeCount} → ${afterCount}`);
+      assert.equal(afterCount, beforeCount + 1, '插件导入岗位计数应增加 1');
+
+      const toastText = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="toast"]')).map((el) => el.textContent || '').join(' | '));
+      if (/已从浏览器插件导入新岗位/.test(toastText)) {
+        reporter.log(`  已捕获插件导入 toast：${toastText.slice(0, 80)}`);
+      } else {
+        reporter.log('  未捕获到插件导入 toast（列表自动刷新/来源徽章/计数已通过）');
+      }
+      assert.equal(await page.locator('[data-testid="job-add-text"]').inputValue(), draftJd, '插件自动刷新后新增岗位 JD 草稿应保留');
+      assert.equal(await page.locator('[data-testid="job-add-title"]').inputValue(), draftTitle, '插件自动刷新后新增岗位名称草稿应保留');
+      assertNoNewErrors(errors, errStart, '插件导入自动刷新');
     });
     if (scenario.failed) return;
 

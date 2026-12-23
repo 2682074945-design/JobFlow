@@ -1,11 +1,15 @@
-// 简历文件文本提取：.txt/.md/.json（UTF-8）、.docx（mammoth）、.pdf（pdfjs-dist legacy）
+// 简历文件解析：.txt/.md/.json（UTF-8）、.docx（mammoth）、.pdf（pdfjs-dist legacy）
+// 以及图片简历（.png/.jpg/.jpeg/.webp/.gif 或 data:image/... base64）识别辅助
 import path from 'node:path'
 import { HttpError } from './http-utils.mjs'
+import { IMAGE_EXT_MIME } from '../packages/resume/vision.mjs'
 
 const TEXT_EXTS = new Set(['.txt', '.md', '.markdown', '.json', '.text'])
 const SUPPORTED_EXTS = new Set([...TEXT_EXTS, '.docx', '.pdf'])
+export const IMAGE_EXTS = new Set(Object.keys(IMAGE_EXT_MIME))
+const SUPPORTED_FORMATS_LABEL = '.pdf/.docx/.txt/.md/.png/.jpg/.jpeg/.webp/.gif'
 
-function safeFilename(filename) {
+export function safeFilename(filename) {
   const raw = typeof filename === 'string' ? filename.trim() : ''
   if (!raw) return ''
   const base = path.basename(raw.replace(/\\/g, '/'))
@@ -21,15 +25,19 @@ function cleanExtractedText(text) {
     .trim()
 }
 
-function decodeBase64(input) {
+function parseBase64Input(input) {
   if (typeof input !== 'string') {
     throw new HttpError(400, 'INVALID_FILE', 'base64 字段必须为字符串')
   }
   let raw = input.trim()
   if (!raw) throw new HttpError(400, 'INVALID_FILE', '文件内容为空，请重新选择文件')
   // 兼容 data URL：data:application/pdf;base64,JVBERi...
-  const dataUrl = raw.match(/^data:[^;,]*;base64,/i)
-  if (dataUrl) raw = raw.slice(dataUrl[0].length)
+  let mime = ''
+  const dataUrl = raw.match(/^data:([^,]*);base64,/i)
+  if (dataUrl) {
+    mime = String(dataUrl[1] || '').split(';')[0].trim().toLowerCase()
+    raw = raw.slice(dataUrl[0].length)
+  }
   raw = raw.replace(/\s+/g, '')
   if (!raw) throw new HttpError(400, 'INVALID_FILE', '文件内容为空，请重新选择文件')
   if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(raw)) {
@@ -39,7 +47,34 @@ function decodeBase64(input) {
   if (!buf || buf.length === 0) {
     throw new HttpError(400, 'INVALID_FILE', '文件内容为空或无法解码，请重新选择文件')
   }
-  return buf
+  return { mime, base64: raw, buffer: buf }
+}
+
+function decodeBase64(input) {
+  return parseBase64Input(input).buffer
+}
+
+// 识别图片简历导入（按扩展名或 data:image/... base64），返回规范化后的 data URL；
+// 非图片返回 null。全程在内存中处理，不落盘。
+export function detectImageImport({ filename, base64 } = {}) {
+  const safeName = safeFilename(filename)
+  const ext = safeName ? path.extname(safeName).toLowerCase() : ''
+  const hasBase64 = typeof base64 === 'string' && base64.trim().length > 0
+  if (!hasBase64) return null
+  const raw = base64.trim()
+  const dataUrl = raw.match(/^data:([^,]*);base64,/i)
+  const dataUrlMime = dataUrl ? String(dataUrl[1] || '').split(';')[0].trim().toLowerCase() : ''
+  const mimeFromDataUrl = dataUrlMime.startsWith('image/') ? dataUrlMime : ''
+  const mimeFromExt = IMAGE_EXT_MIME[ext] || ''
+  if (!mimeFromDataUrl && !mimeFromExt) return null
+  const parsed = parseBase64Input(base64)
+  const mime = mimeFromDataUrl || mimeFromExt
+  return {
+    filename: safeName || 'resume.png',
+    mime,
+    dataUrl: `data:${mime};base64,${parsed.base64}`,
+    bytes: parsed.buffer.length
+  }
 }
 
 async function extractDocxText(buffer) {
@@ -143,7 +178,7 @@ export async function extractResumeText({ filename, text, base64 } = {}) {
     // 走文件解析
     const effectiveExt = ext || '.txt'
     if (!SUPPORTED_EXTS.has(effectiveExt)) {
-      throw new HttpError(400, 'UNSUPPORTED_FILE', `不支持的文件类型：${effectiveExt || '未知'}（仅支持 .txt/.md/.json/.docx/.pdf）`)
+      throw new HttpError(400, 'UNSUPPORTED_FILE', `不支持的文件类型：${effectiveExt || '未知'}（仅支持 ${SUPPORTED_FORMATS_LABEL}）`)
     }
     if (!hasBase64) {
       throw new HttpError(400, 'EMPTY_CONTENT', '请提供文件内容（base64）')
@@ -171,9 +206,10 @@ export async function extractResumeText({ filename, text, base64 } = {}) {
 
   return {
     filename: displayName,
+    kind: 'text',
     text: cleaned,
     chars: cleaned.length
   }
 }
 
-export default { extractResumeText }
+export default { extractResumeText, detectImageImport }

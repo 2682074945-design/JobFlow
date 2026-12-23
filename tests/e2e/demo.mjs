@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
@@ -9,6 +10,7 @@ import {
   assertNoNewErrors,
   countOf,
   createScenario,
+  TINY_PNG_BASE64,
   waitForText,
   waitVisible,
 } from './lib.mjs';
@@ -128,6 +130,17 @@ export async function runDemoScenario({ browser, reporter, root }) {
     '3. 有 AI 工具类产品经验优先。',
   ].join('\n');
   const NEW_COMPANY = '示例未来科技有限公司';
+  const DEMO_UPLOAD_RESUME_TEXT = [
+    '演示上传用户',
+    '求职方向：AI 产品经理',
+    '所在城市：杭州',
+    '邮箱：demo-upload@example.com',
+    '个人简介：3 年产品经验，熟悉需求分析、数据分析与 Prompt 工程。',
+    '专业技能：需求分析，数据分析，Prompt 工程，用户研究',
+    '工作经历',
+    '示例未来科技有限公司 产品经理 2022-07 - 至今',
+    '- 负责 AI 产品需求分析与 PRD 撰写，推动大模型能力落地',
+  ].join('\n');
 
   try {
     /* ------------------------------ 0. 构建演示站 ------------------------------ */
@@ -224,6 +237,7 @@ export async function runDemoScenario({ browser, reporter, root }) {
           await page.waitForFunction(() => document.querySelectorAll('[data-testid="resume-item"]').length >= 3, null, { timeout: 10000 });
           const n = await countOf(page, '[data-testid="resume-item"]');
           assert.ok(n >= 3, `应显示 3 个简历版本，实际 ${n}`);
+          await waitVisible(page, '[data-testid="resume-upload-btn"]');
         },
       },
       {
@@ -235,6 +249,11 @@ export async function runDemoScenario({ browser, reporter, root }) {
           await page.waitForFunction(() => document.querySelectorAll('[data-testid="job-item"]').length >= 4, null, { timeout: 10000 });
           const listText = await page.locator('[data-testid="job-list"]').innerText();
           assert.ok(listText.includes('澄光智能'), '岗位列表应包含示例岗位');
+          await waitVisible(page, '[data-testid="plugin-panel"]');
+          await waitVisible(page, '[data-testid="plugin-workbench-url"]');
+          const workbenchUrl = (await page.locator('[data-testid="plugin-workbench-url"]').innerText()).trim();
+          assert.equal(workbenchUrl, baseUrl, `演示站插件面板工作台地址应为当前站点 origin，实际：${workbenchUrl}`);
+          await waitVisible(page, '[data-testid="plugin-job-count"]');
         },
       },
       {
@@ -310,6 +329,77 @@ export async function runDemoScenario({ browser, reporter, root }) {
       });
       if (scenario.failed) return;
     }
+
+    /* ------------------------------ 2b. 上传已有简历（演示模式） ------------------------------ */
+    await scenario.step('演示交互：上传已有简历入口首屏可见，.txt 可解析、.pdf 提示演示模式限制', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-resume"]').click();
+      await waitVisible(page, '[data-testid="resume-view"]');
+      await waitVisible(page, '[data-testid="resume-upload-btn"]');
+      const btnInViewport = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="resume-upload-btn"]');
+        if (!el) return false;
+        const rect = el.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && rect.top >= 0 && rect.top < window.innerHeight;
+      });
+      assert.ok(btnInViewport, '「上传已有简历」按钮应在简历中心首屏可见');
+      const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-demo-upload-'));
+      const txtFile = path.join(uploadDir, '演示上传简历.txt');
+      const pdfFile = path.join(uploadDir, '演示上传简历.pdf');
+      fs.writeFileSync(txtFile, DEMO_UPLOAD_RESUME_TEXT, 'utf8');
+      fs.writeFileSync(pdfFile, '%PDF-1.4 demo pdf placeholder', 'utf8');
+      try {
+        await page.locator('[data-testid="resume-upload-file"]').setInputFiles(txtFile);
+        await waitForText(page, '[data-testid="resume-upload-status"]', /已解析.*保存经历库/);
+        const statusText = (await page.locator('[data-testid="resume-upload-status"]').innerText()).trim();
+        assert.ok(statusText.includes('演示上传简历.txt'), `演示模式 .txt 上传状态应包含文件名，实际：${statusText}`);
+        await page.waitForFunction(() => {
+          const el = document.querySelector('[data-testid="profile-form"] [data-bind="basic.name"]');
+          return el && el.value === '演示上传用户';
+        }, null, { timeout: 10000 });
+        await page.locator('[data-testid="resume-upload-file"]').setInputFiles(pdfFile);
+        await waitForText(page, '[data-testid="resume-upload-status"]', /演示模式仅支持 \.txt \/ \.md/);
+        const pdfStatus = (await page.locator('[data-testid="resume-upload-status"]').innerText()).trim();
+        assert.ok(pdfStatus.includes('本地部署版'), `演示模式 .pdf 上传应提示本地部署版支持，实际：${pdfStatus}`);
+        const nameAfterError = await page.locator('[data-testid="profile-form"] [data-bind="basic.name"]').inputValue();
+        assert.equal(nameAfterError, '演示上传用户', '上传失败不应清空已解析的经历库草稿');
+      } finally {
+        try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+      assertNoNewErrors(errors, errStart, '演示站上传已有简历');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2c. 岗位截图上传（演示模式） ------------------------------ */
+    await scenario.step('演示交互：岗位面板可见，上传岗位截图提示演示模式限制', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-jobs"]').click();
+      await waitVisible(page, '[data-testid="jobs-view"]');
+      await waitVisible(page, '[data-testid="plugin-panel"]');
+      await waitVisible(page, '[data-testid="plugin-workbench-url"]');
+      await waitVisible(page, '[data-testid="plugin-job-count"]');
+      const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-demo-jobshot-'));
+      const pngFile = path.join(uploadDir, '演示岗位截图.png');
+      fs.writeFileSync(pngFile, Buffer.from(TINY_PNG_BASE64, 'base64'));
+      try {
+        const draftJd = '演示模式截图上传前的岗位 JD 草稿';
+        await page.locator('[data-testid="job-add-text"]').fill(draftJd);
+        await page.locator('[data-testid="job-screenshot-file"]').setInputFiles(pngFile);
+        await waitForText(page, '[data-testid="job-screenshot-status"]', /演示模式不支持岗位截图识别/);
+        const statusText = (await page.locator('[data-testid="job-screenshot-status"]').innerText()).trim();
+        assert.ok(
+          statusText.includes('qwen-vl-plus') && statusText.includes('浏览器插件'),
+          `演示模式岗位截图提示应包含配置说明与替代方案，实际：${statusText}`
+        );
+        const toastText = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="toast"]')).map((el) => el.textContent || '').join(' | '));
+        assert.ok(/演示模式不支持岗位截图识别/.test(toastText), `应通过 toast 展示演示模式限制提示，实际：${toastText}`);
+        assert.equal(await page.locator('[data-testid="job-add-text"]').inputValue(), draftJd, '演示模式截图失败后不应清空原 JD 草稿');
+      } finally {
+        try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+      assertNoNewErrors(errors, errStart, '演示站岗位截图');
+    });
+    if (scenario.failed) return;
 
     /* ------------------------------ 3. 演示交互：新增岗位 + 模拟 AI ------------------------------ */
     await scenario.step('演示交互：新增岗位（解析 JD → 保存）', async () => {

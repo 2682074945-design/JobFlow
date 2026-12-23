@@ -1,7 +1,7 @@
 // 简历路由：文件导入、AI 结构化/优化（不落库）、简历版本 CRUD
 import { readJson, sendJson, HttpError } from '../http-utils.mjs'
 import { AIError } from '../ai.mjs'
-import { extractResumeText } from '../parsers.mjs'
+import { extractResumeText, detectImageImport } from '../parsers.mjs'
 import {
   createId,
   nowIso,
@@ -9,6 +9,12 @@ import {
   normalizeProfile,
   RESUME_KINDS
 } from '../../packages/shared/model.mjs'
+import {
+  VISION_REQUIRED_MESSAGE,
+  buildVisionMessages,
+  summarizeVisionError,
+  visionUnavailableMessage
+} from '../../packages/resume/vision.mjs'
 import { validateProfileInput } from './profile.mjs'
 
 function isPlainObject(v) {
@@ -89,9 +95,72 @@ function buildOptimizeMessages({ profile, mode, job }) {
 export function register(router, ctx) {
   const { store, ai } = ctx
 
-  // 文件导入（txt/md/json/docx/pdf 或直接粘贴文本）
+  // 文件导入（txt/md/json/docx/pdf/图片简历 或直接粘贴文本）
   router.add('POST', '/api/resumes/import', async (req, res) => {
     const body = req.body !== undefined ? req.body : await readJson(req)
+
+    // 图片简历：需 live 模式 + 视觉模型；mock 或缺少视觉能力时直接拒绝，不调用 mock AI
+    const image = detectImageImport({ filename: body.filename, base64: body.base64 })
+    if (image) {
+      let status = null
+      try {
+        status = await ai.getStatus()
+      } catch {
+        status = null
+      }
+      const visionReady = Boolean(
+        status &&
+        status.mode === 'live' &&
+        status.caps &&
+        status.caps.vision === true &&
+        String(status.visionModel || '').trim()
+      )
+      if (!visionReady) {
+        throw new HttpError(400, 'VISION_REQUIRED', VISION_REQUIRED_MESSAGE)
+      }
+
+      const { system, user } = buildVisionMessages({ dataUrl: image.dataUrl })
+      let result
+      try {
+        result = await ai.chat({
+          task: 'resume.vision',
+          payload: { filename: image.filename },
+          system,
+          user,
+          json: true
+        })
+      } catch (err) {
+        let secret = ''
+        try {
+          const settings = store.getSettings()
+          secret = settings && typeof settings.apiKey === 'string' ? settings.apiKey : ''
+        } catch {
+          secret = ''
+        }
+        throw new HttpError(400, 'VISION_UNAVAILABLE', visionUnavailableMessage(summarizeVisionError(err, secret)))
+      }
+
+      const rawProfile = isPlainObject(result) && isPlainObject(result.profile)
+        ? result.profile
+        : (isPlainObject(result) && (result.basic !== undefined || result.skills !== undefined || result.items !== undefined) ? result : null)
+      if (!rawProfile) {
+        throw new HttpError(
+          400,
+          'VISION_UNAVAILABLE',
+          visionUnavailableMessage('视觉模型未返回有效的简历结构（缺少 profile）')
+        )
+      }
+      const profile = normalizeProfile(rawProfile)
+      sendJson(res, 200, {
+        filename: image.filename,
+        kind: 'image',
+        text: '（已从图片简历识别）',
+        chars: 0,
+        profile
+      })
+      return
+    }
+
     const result = await extractResumeText({
       filename: body.filename,
       text: body.text,

@@ -4,6 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 
+// 1x1 透明 PNG 的最小合法内容（用于上传截图测试）
+export const TINY_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
 /* ------------------------------ 报告器 ------------------------------ */
 export function createReporter() {
   const results = [];
@@ -160,12 +163,43 @@ export async function launchBrowser() {
 export function attachErrorCollectors(page, sink) {
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
-      sink.push(`console.error: ${msg.text()}`);
+      let url = '';
+      try {
+        const loc = typeof msg.location === 'function' ? msg.location() : null;
+        url = loc && loc.url ? String(loc.url) : '';
+      } catch {
+        url = '';
+      }
+      const text = msg.text();
+      sink.push(url ? `console.error: ${text} [${url}]` : `console.error: ${text}`);
     }
   });
   page.on('pageerror', (err) => {
     sink.push(`pageerror: ${err && err.message ? err.message : String(err)}`);
   });
+}
+
+/** 列出「预期中的资源级 console 错误」（如 fetch 返回 400 时 Chrome 输出的 Failed to load resource），不修改原数组 */
+export function listExpectedResourceErrors(errors, matcher) {
+  const re = matcher instanceof RegExp ? matcher : new RegExp(String(matcher));
+  return errors.filter((entry) => /^console\.error: Failed to load resource:/i.test(entry) && re.test(entry));
+}
+
+/** 仅移除匹配 matcher 的资源级 console 错误，返回被移除项；其它 console/page 错误原样保留 */
+export function takeExpectedResourceErrors(errors, matcher) {
+  const re = matcher instanceof RegExp ? matcher : new RegExp(String(matcher));
+  const matched = [];
+  const rest = [];
+  for (const entry of errors) {
+    const isResourceError = /^console\.error: Failed to load resource:/i.test(entry);
+    if (isResourceError && re.test(entry)) matched.push(entry);
+    else rest.push(entry);
+  }
+  if (matched.length) {
+    errors.length = 0;
+    errors.push(...rest);
+  }
+  return matched;
 }
 
 export function assertNoNewErrors(errors, fromIndex, contextLabel) {

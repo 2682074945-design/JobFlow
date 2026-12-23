@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "JobFlow 岗位采集助手",
-  "version": "2.0.0",
-  "description": "在求职网站上手动读取当前岗位信息，确认后保存到本机 JobFlow 工作台，并查看本机投递概况。不接触 API Key，不自动发送消息或投递。",
+  "version": "2.1.0",
+  "description": "在求职网站手动读取当前岗位信息，确认后保存到本地 JobFlow 工作台（可配置任意本机端口/地址），并查看工作台连接状态、最近从插件保存的岗位与投递概况。不接触 API Key，不自动发送消息或投递。",
   "permissions": [
     "activeTab",
     "scripting",
     "storage"
   ],
   "host_permissions": [
-    "http://127.0.0.1:4173/*",
+    "http://127.0.0.1/*",
+    "http://localhost/*",
     "https://www.zhipin.com/*"
   ],
   "action": {
