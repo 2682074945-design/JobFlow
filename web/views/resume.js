@@ -17,7 +17,7 @@ import {
 const KIND_LABELS = { master: '主简历', optimized: '优化版', tailored: '定制版' };
 const KIND_BADGE = { master: 'primary', optimized: 'success', tailored: 'info' };
 const ITEM_TYPE_LABELS = { education: '教育', experience: '工作/实习', project: '项目' };
-const ITEM_TYPE_FULL = { education: '教育背景', experience: '工作 / 实习经历', project: '项目经历' };
+const ITEM_TYPE_FULL = { education: '教育经历', experience: '工作经历', project: '项目经历' };
 
 let localSeq = 0;
 function uid(prefix = 'item') {
@@ -326,18 +326,18 @@ function previewPaperHtml(content, fallbackProfile) {
     if (t) summaryLines.push(t);
   }
   const summaryHtml = summaryLines.length
-    ? resumeSectionHtml('strengths', '个人简介', summaryLines.map((line) => `<div class="resume-summary-line"><span>${markedInlineHtml(line)}</span></div>`).join(''))
+    ? resumeSectionHtml('strengths', '个人优势', summaryLines.map((line) => `<div class="resume-summary-line">${renderResumeLine(line)}</div>`).join(''))
     : '';
 
   const cleanSkills = skills.map((s) => normalizeResumeSpacing(s).trim()).filter(Boolean);
   const skillsHtml = cleanSkills.length
-    ? resumeSectionHtml('skills', '专业技能', `<div class="resume-skill-line"><strong>技能清单</strong><span class="resume-skill-tags">${cleanSkills.map((s) => `<span class="resume-skill-tag">${escapeHtml(s)}</span>`).join('')}</span></div>`)
+    ? resumeSectionHtml('skills', '专业技能', `<div class="resume-skill-line"><strong>核心技能</strong><span class="resume-skill-content">${cleanSkills.map((s) => escapeHtml(s)).join('、')}</span></div>`)
     : '';
 
   const groups = [
-    { type: 'education', title: '教育背景', icon: 'education' },
-    { type: 'experience', title: '工作 / 实习经历', icon: 'work' },
+    { type: 'experience', title: '工作经历', icon: 'work' },
     { type: 'project', title: '项目经历', icon: 'projects' },
+    { type: 'education', title: '教育经历', icon: 'education' },
   ];
   const groupsHtml = groups.map((g) => {
     const list = items.filter((it) => it.type === g.type);
@@ -350,15 +350,15 @@ function previewPaperHtml(content, fallbackProfile) {
       <div class="name-panel">
         <h1>${escapeHtml(normalizeResumeSpacing(b.name || '你的姓名'))}</h1>
         ${b.title ? `<p>${escapeHtml(normalizeResumeSpacing(b.title))}</p>` : ''}
+        ${contactHtml}
       </div>
       <div class="header-assets">
         <div class="resume-photo-frame"><img class="resume-photo" src="${escapeHtml(photo)}" alt="个人证件照"></div>
       </div>
     </header>
-    ${contactHtml}
     ${summaryHtml}
-    ${skillsHtml}
     ${groupsHtml}
+    ${skillsHtml}
   </div>`;
 }
 

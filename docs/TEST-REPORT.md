@@ -20,7 +20,7 @@
 |---|---|---|---|
 | 单元 + API 测试 | `npm test` | ✅ 通过 | **102 个测试全部通过**（102 pass / 0 fail，约 2.0s），含新增证件照/版式读写、AI 剥离/恢复与导出导入往返测试 |
 | 发布前检查 | `npm run check` | ✅ 通过 | `✅ release check passed`，扫描 126 个文本文件，无密钥样式/本机绝对路径/真实手机号/外链问题 |
-| 干净安装冒烟 | `npm run test:clean-install` | ✅ 通过 | 复制 **130** 个发布文件到临时目录；`npm install` 1.8s；健康检查、状态、首页、写入岗位、分析接口 7/7 项通过 |
+| 干净安装冒烟 | `npm run test:clean-install` | ✅ 通过 | 复制 **130** 个发布文件到临时目录；`npm install` 1.9s；健康检查、状态、首页、写入岗位、分析接口 7/7 项通过 |
 | 演示站构建 | `npm run build:demo` | ✅ 通过 | 生成 `docs/index.html`、`docs/app.js`、`docs/demo-data.json`、`docs/views/resume.css`、`docs/lib/resume-layout.js`、`docs/assets/profile-photo.svg`、`docs/demo-flag.js`、`docs/.nojekyll` 等，`index.html` 已注入 `demo-flag.js`，`docs/demo-data.json` 与 `examples/demo-data.json` 字节一致 |
 | 浏览器 E2E | `npm run test:e2e` | ✅ 通过 | **39 步全部通过**（本地服务 21 步 + 演示站 18 步），0 失败 0 跳过，无 console/page 错误；实测 PDF 1 页 A4（594.96×841.92 pt）且含图片对象；直接编辑、重点强调添加/保存/刷新/取消全链路通过 |
 | 扩展语法与 Manifest | `node --check apps/extension/popup.js && node --check apps/extension/extract-job.js` + `JSON.parse(manifest.json)` | ✅ 通过 | 两个 JS 文件语法通过；Manifest V3、版本 **2.1.0**、权限 `activeTab/scripting/storage`，`host_permissions` 为 `http://127.0.0.1/*`、`http://localhost/*`、`https://www.zhipin.com/*` |
@@ -73,11 +73,11 @@
 | 首页加载 | `app-shell`、`dashboard-view`、`ai-mode-banner` 可见；横幅提示未配置 API Key / 模拟模式，且不是演示模式；无 console error |
 | 简历页 | 在 `profile-form` 填写姓名/方向/邮箱/城市/简介/技能 → `profile-save`（PUT `/api/profile`）→ `resume-new` 新建主简历并显示 `resume-item`、`resume-editor`、`resume-preview` → `resume-save` → 导入文本 `resume-import-parse` 解析（POST `/api/resumes/structure`）解析出姓名「测试用户」→ 再次保存经历库 |
 | 上传已有简历 | 简历中心首屏可见 `resume-upload-btn`；向 `resume-upload-file` 选择临时目录生成的虚构 `.txt` 简历（含「上传测试用户」「AI 产品经理」）→ 等待 POST `/api/resumes/import` 与 `/api/resumes/structure` 均成功 → `resume-upload-status` 显示「已解析…保存经历库」→ `profile-form [data-bind="basic.name"]` 为「上传测试用户」且求职方向含「AI 产品经理」→ 点击 `profile-save` 保存成功 |
-| 证件照上传与旧版排版 | 收起编辑器后向隐藏的 `profile-photo-file` 设置 1×1 PNG（内存 buffer）→ `profile-photo-preview` 与 `profile-photo-remove` 更新 → 点击 `profile-save`（PUT `/api/profile`）→ 断言预览 `.resume-photo` 的 `src` 以 `data:image/` 开头且图片加载成功，预览包含 `.name-panel`（姓名「上传测试用户」）、`.resume-photo-frame`、至少 3 个 `.resume-section-title` |
+| 证件照上传与旧版排版 | 收起编辑器后向隐藏的 `profile-photo-file` 设置 1×1 PNG（内存 buffer）→ `profile-photo-preview` 与 `profile-photo-remove` 更新 → 点击 `profile-save`（PUT `/api/profile`）→ 断言预览 `.resume-photo` 的 `src` 以 `data:image/` 开头且图片加载成功，预览包含 `.name-panel`（姓名「上传测试用户」）、`.resume-photo-frame`、至少 3 个 `.resume-section-title`，章节标题包含「个人优势 / 工作经历 / 教育经历」且不再出现旧章节名「个人简介 / 教育背景」 |
 | 排版设置 | `layout-font-size` 调为 10.5 → 断言 `#resume-preview .resume-paper` 的 `--resume-font-size` 变为 `10.5pt`、字号标签显示 10.5、`resume-page-status` 文案为「单页范围内」或「内容超出一页…」→ 点击 `profile-save` 保存后仍为 10.5pt |
 | 新建/优化保留头像与排版 | 点击 `resume-new`（POST `/api/resumes`）→ 预览 `.resume-photo` 为 `data:image/` 且字号 10.5pt、`layout-font-size` 为 10.5 → `resume-save`（PUT `/api/resumes/:id`）后仍保留 → 点击 `btn-optimize-conservative`（POST `/api/resumes/optimize`）并 `optimize-save-new`（POST `/api/resumes`）→ 选中新优化版本后预览、编辑器证件照缩略图与 10.5pt 排版仍在 |
 | 直接编辑与重点强调 | 编辑器初始 `resume-dirty-status` 显示「已保存」；修改基本信息求职方向为「AI 产品经理（直接编辑）」→ 预览 `.name-panel` 实时更新且状态变为「有未保存修改」；在要点 textarea（`edit.item.bullets`）中用 `setSelectionRange` 选中一段普通文字，点击通过 `data-emphasis-for` 关联的 `resume-emphasis-toggle`（`data-testid="resume-emphasis-toggle"`）→ textarea 值出现 `[[...]]`、预览渲染 `.resume-emphasis` 且预览/打印克隆均不显示 `[[ ]]` 符号、状态提示「已将所选文字设为加粗＋下划线」→ `resume-save`（PUT）后状态回「已保存」→ `page.reload()` 后点开「保守优化版」确认编辑后的方向与 `[[...]]`、`.resume-emphasis` 仍在 → 在已有重点内部再次设置选区并点击同一按钮 → textarea 与预览均取消标记/重点，提示「已取消所选重点的加粗＋下划线」并保存成功 |
-| PDF 导出 | 断言 `#print-root` 已提前准备 `.resume-paper`、不含 `.btn`、`data-print-target="resume"`、已注入 `@page { size: A4; margin: 0; }` 且 body 带 `print-target-resume` → Playwright `page.pdf({ format:'A4', printBackground:true, preferCSSPageSize:true })` → 用 `pdfjs-dist` 与原始字节断言 **1 页**、A4 页面尺寸约 594.96×841.92 pt、提取文本（NFKC 规范化后）含姓名「上传测试用户」、PDF 原始字节含 `/Subtype /Image` 或 `/XObject` 图片对象 |
+| PDF 导出 | 断言 `#print-root` 已提前准备 `.resume-paper`、不含 `.btn`、`data-print-target="resume"`、已注入 `@page { size: A4; margin: 0; }` 且 body 带 `print-target-resume`；打印克隆纸张背景为纯白 `rgb(255,255,255)`、左右竖条 `rgb(34,63,114)`（`#223F72`）、姓名为 `rgb(34,63,114)` → Playwright `page.pdf({ format:'A4', printBackground:true, preferCSSPageSize:true })` → 用 `pdfjs-dist` 与原始字节断言 **1 页**、A4 页面尺寸约 594.96×841.92 pt、提取文本（NFKC 规范化后）含姓名「上传测试用户」、PDF 原始字节含 `/Subtype /Image` 或 `/XObject` 图片对象 |
 | 岗位页 | 粘贴虚构 JD 到 `job-add-text` → `job-add-parse`（POST `/api/jobs/parse`）解析出标题/公司 → `job-add-save`（POST `/api/jobs`）列表出现岗位 → `job-analyze` 后 `job-score` 出现数字 → `job-tailor` 后 `job-tailored-info` 与链接出现 → `job-greeting` 后 `job-greeting-text` 非空 |
 | 岗位截图上传与插件面板 | `plugin-panel`、`plugin-workbench-url` 可见且地址等于当前服务 origin（`http://127.0.0.1:<port>`）、`plugin-job-count` 初始为 0；填写新增岗位 JD/名称草稿后向 `job-screenshot-file` 选择临时 1×1 PNG → 等待 `POST /api/jobs/parse-image` 返回 400（`VISION_REQUIRED`，中文提示含「需要配置支持图片理解的模型」）→ `job-screenshot-status` 显示含「识别失败」「qwen-vl-plus」的中文提示 → 仅移除该请求对应的一条 Chrome 资源级 400 console error（断言恰好 1 条）→ 原 JD/名称草稿保留 |
 | 插件导入自动刷新 | 不刷新页面，Node 侧 `fetch` 向本地服务 `POST /api/jobs` 创建 `source: 'extension'` 岗位「插件示例科技 · 插件导入测试岗」→ ≤8 秒内岗位列表自动出现该岗位、`job-source-badge` 文本含「浏览器扩展」、`plugin-job-count` 由 0 增至 1，并捕获「已从浏览器插件导入新岗位」toast；自动刷新前填写的新增表单 JD/名称草稿保留 |
@@ -97,7 +97,7 @@
 |---|---|
 | 构建演示站 | `scripts/build-demo.mjs` exit 0；产物齐全；`docs/index.html` 包含 `demo-flag.js`；`docs/demo-data.json` 与 `examples/demo-data.json` 一致 |
 | 首页 | `ai-mode-banner` 显示「演示模式」；示例统计与 `examples/demo-data.json` 一致（收藏岗位 4、已沟通 3、已发简历 3、面试中 2、Offer 1）；`dashboard-todos` 有内容、`dashboard-practice-btn` 存在 |
-| 简历页 | `resume-list` 可见，`resume-item` 数量 ≥ 3；首屏 `resume-upload-btn` 可见；`layout-font-size` 可见；预览 `.resume-photo` 的 `src` 以 `data:image/` 开头并加载成功；存在 `.name-panel` 与至少 3 个 `.resume-section-title`；`resume-page-status` 有单页/超页提示 |
+| 简历页（旧版深蓝模板还原） | `resume-list` 可见，`resume-item` 数量 ≥ 3；首屏 `resume-upload-btn` 可见；`layout-font-size` 可见；预览 `.resume-photo` 的 `src` 以 `data:image/` 开头并加载成功；存在 `.name-panel` 与 `.resume-section-title`；**章节标题顺序精确为 `个人优势 / 工作经历 / 项目经历 / 教育经历 / 专业技能`**；计算样式断言左上角姓名 `color: rgb(34, 63, 114)`（`#223F72`）、姓名区 `background: rgb(255,255,255)`（白底，非彩色姓名块）、纸张背景 `rgb(255,255,255)`、左右竖条 `rgb(34,63,114)`、章节标题 `rgb(34,63,114)`、证件照 `border-radius: 0px`（方角）；`resume-page-status` 有单页/超页提示 |
 | 岗位页 | `job-list` 可见，`job-item` 数量 ≥ 4，包含示例岗位；`plugin-panel`、`plugin-workbench-url`（等于当前静态站点 origin）、`plugin-job-count` 可见 |
 | 投递看板 | `applications-board` 可见，`app-card` 数量 ≥ 4 |
 | 模拟面试页 | `interview-setup`、`interview-history` 可见，历史记录 ≥ 2 条 |
@@ -133,7 +133,8 @@
 - 演示模式新增 `POST /jobs/parse-image` 模拟处理：抛出带中文 message 的 `Error`（`演示模式不支持岗位截图识别；本地部署并配置支持图片理解的模型（如 qwen-vl-plus）后可用。也可以直接粘贴岗位 JD 文本体验解析，或安装浏览器插件采集岗位。`），由岗位视图展示在状态行与 toast；不发起网络请求、不产生未捕获异常。
 - 演示站无后端：用 Node 静态服务器托管 `docs/` 于随机端口，由 `tests/e2e/demo.mjs` 验证；`npm run check` 对 `docs/index.html` 相对路径与外链的检查未报问题。
 - 演示数据（`examples/demo-data.json`）保持原有 4 个岗位、4 条投递、3 条曾达已发简历、2 条曾达面试、1 个 Offer、2 条已完成模拟面试 + 1 条进行中、1 条真实复盘；并为虚构人物「林小满」新增 240×300 浅桃色卡通头像 PNG data URL（纯虚构、抽象桃子+「林」字，data URL 约 19KB）与默认 `layout{fontSize:9.5,lineHeight:1.35,marginMm:10}`，同步到 `profile`、3 份简历 `content` 及投递/面试快照中的 content；JSON 合法且通过 `validateImportData` 校验，投递数 ≥ 3，`weekly.limited=false`。
-- 额外手动检查（临时脚本，不属于仓库 E2E）：375px 视口打开演示站简历页 `documentElement.scrollWidth=375`、`body.scrollWidth=375`、`innerWidth=375`，纸张通过 `transform: scale(0.3816)` 缩放到容器宽度不撑破页面；将字号/行距/页边距调到最大（13pt / 1.8 / 25mm）时 `resume-page-status` 切换为「内容超出一页，可调小字号/行距或精简内容」，点击「恢复默认」后恢复 9.5pt 并回到「单页范围内」。
+- 额外手动检查（临时脚本，不属于仓库 E2E）：375px 视口打开演示站简历页 `documentElement.scrollWidth=375`、`body.scrollWidth=375`、`innerWidth=375`，纸张通过 `transform: scale(0.3816)` 缩放到容器宽度不撑破页面；将字号/行距/页边距调到最大（13pt / 1.8 / 25mm）时 `resume-page-status` 切换为「内容超出一页，可调小字号/行距或精简内容」，点击「恢复默认」后恢复 9.5pt 并回到「单页范围内」；演示站 `assets/screenshots/resume-layout.png` 已重新截取为 1440×900 深蓝模板（白底左上角姓名 + 方角头像）。
+- 模板配色核对：`web/views/resume.css` 纸张模板区块仅使用深蓝 `#223F72`、辅助灰 `#9A9A9A`、正文深灰 `#3D3D3D`、纯白 `#fff` 及中性阴影，未使用 `#c54934` / `--c-primary` 等应用主题珊瑚/桃色。
 
 ## 6. Chrome 扩展检查
 
@@ -177,7 +178,7 @@
 
 - 演示模式岗位截图：`web/lib/mock-backend.js` 新增 `POST /jobs/parse-image` 模拟处理，抛出带中文 message 的 `Error`（演示限制与替代方案），由岗位视图状态行与 toast 展示；演示站上传截图不发出任何网络请求、无未捕获异常、无 `/api/` 请求。
 - `web/lib/mock-backend.js` 演示模式「AI 解析 JD」标题字符串曾被展开成单字关键词的问题保持修复状态（改为与真实后端同源的技能/职能词典匹配并补齐兜底）。
-- 本轮集成复核（真实执行）：`npm test` 102/102 通过；`npm run check` 通过（扫描 126 个文本文件）；`npm run build:demo` 后 `npm run test:e2e` **39/39** 通过（本地 21 步 + 演示站 18 步，含直接编辑 + 重点强调添加/保存/刷新/取消与 PDF 实测 1 页 A4 594.96×841.92 pt 且嵌入头像图片对象）；`npm run test:clean-install` 7/7 通过（复制 130 个发布文件，npm install 1.8s）；扩展静态校验通过；扩展功能冒烟 19/19 通过；`npm ci --dry-run` 通过。
+- 本轮集成复核（真实执行）：`npm test` 102/102 通过；`npm run check` 通过（扫描 126 个文本文件）；`npm run build:demo` 后 `npm run test:e2e` **39/39** 通过（本地 21 步 + 演示站 18 步，含旧版深蓝模板章节顺序/白底姓名/深蓝配色断言、直接编辑 + 重点强调添加/保存/刷新/取消与 PDF 实测 1 页 A4 594.96×841.92 pt 且嵌入头像图片对象）；`npm run test:clean-install` 7/7 通过（复制 130 个发布文件，npm install 1.9s）；扩展静态校验通过；扩展功能冒烟 19/19 通过；`npm ci --dry-run` 通过。
 
 ## 8. 复现方式
 

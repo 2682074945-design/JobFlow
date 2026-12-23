@@ -250,21 +250,41 @@ export async function runDemoScenario({ browser, reporter, root }) {
             const img = document.querySelector('#resume-preview .resume-photo');
             const panel = document.querySelector('#resume-preview .name-panel');
             const titles = document.querySelectorAll('#resume-preview .resume-section-title');
+            const paper = document.querySelector('#resume-preview .resume-paper');
+            const frame = document.querySelector('#resume-preview .resume-photo-frame');
             const slider = document.querySelector('[data-testid="layout-font-size"]');
             const status = document.querySelector('[data-testid="resume-page-status"]');
             return {
               photoSrc: img ? img.getAttribute('src') || '' : '',
               hasPanel: Boolean(panel),
               titleCount: titles.length,
+              sectionTitles: Array.from(document.querySelectorAll('#resume-preview .resume-section-title h3')).map((el) => (el.textContent || '').trim()),
+              nameColor: panel && panel.querySelector('h1') ? getComputedStyle(panel.querySelector('h1')).color : '',
+              nameBg: panel ? getComputedStyle(panel).backgroundColor : '',
+              paperBg: paper ? getComputedStyle(paper).backgroundColor : '',
+              paperBorderColor: paper ? getComputedStyle(paper).borderLeftColor : '',
+              titleColor: titles[0] ? getComputedStyle(titles[0].querySelector('h3')).color : '',
+              photoRadius: frame ? getComputedStyle(frame).borderRadius : '',
               sliderVisible: Boolean(slider && slider.offsetParent !== null),
               statusText: status ? status.textContent || '' : '',
             };
           });
           assert.ok(resumeInfo.photoSrc.startsWith('data:image/'), `演示简历头像应为 data:image 开头，实际：${resumeInfo.photoSrc.slice(0, 40)}`);
-          assert.ok(resumeInfo.hasPanel, '演示简历应包含旧版 .name-panel 姓名色块');
+          assert.ok(resumeInfo.hasPanel, '演示简历应包含 .name-panel 姓名区');
           assert.ok(resumeInfo.titleCount >= 3, `演示简历应包含旧版 .resume-section-title，实际 ${resumeInfo.titleCount}`);
           assert.ok(resumeInfo.sliderVisible, '演示站应显示排版设置 layout-font-size');
           assert.ok(/单页范围内|内容超出一页/.test(resumeInfo.statusText), `单页状态文案异常：${resumeInfo.statusText}`);
+          assert.deepEqual(
+            resumeInfo.sectionTitles,
+            ['个人优势', '工作经历', '项目经历', '教育经历', '专业技能'],
+            `演示简历章节名称与顺序应为旧版 navy 模板顺序，实际：${resumeInfo.sectionTitles.join(' / ')}`
+          );
+          assert.equal(resumeInfo.nameColor, 'rgb(34, 63, 114)', '左上角姓名应为深蓝 #223F72');
+          assert.equal(resumeInfo.nameBg, 'rgb(255, 255, 255)', '姓名区应为白底（不得为彩色姓名块）');
+          assert.equal(resumeInfo.paperBg, 'rgb(255, 255, 255)', '纸张背景应为纯白 #fff');
+          assert.equal(resumeInfo.paperBorderColor, 'rgb(34, 63, 114)', '纸张左右竖条应为深蓝 #223F72');
+          assert.equal(resumeInfo.titleColor, 'rgb(34, 63, 114)', '章节标题应为深蓝 #223F72');
+          assert.equal(resumeInfo.photoRadius, '0px', '右上角证件照应为方角');
         },
       },
       {

@@ -329,14 +329,17 @@ async function runLocalScenario({ browser, reporter }) {
           panelText: panel ? panel.textContent || '' : '',
           hasFrame: Boolean(frame),
           titleCount: titles.length,
+          sectionTitles: titles.map((el) => (el.querySelector('h3')?.textContent || '').trim()),
           profileSrc: profileImg ? profileImg.getAttribute('src') || '' : '',
         };
       });
       assert.ok(photoPreviewInfo.imgSrc.startsWith('data:image/'), '预览 .resume-photo 应使用上传的 data:image 头像');
       assert.ok(photoPreviewInfo.profileSrc.startsWith('data:image/'), '经历库缩略图保存后仍应显示上传头像');
       assert.ok(photoPreviewInfo.hasFrame, '预览应包含旧版 .resume-photo-frame 结构');
-      assert.ok(photoPreviewInfo.panelText.includes('上传测试用户'), `名字色块应显示姓名，实际：${photoPreviewInfo.panelText}`);
+      assert.ok(photoPreviewInfo.panelText.includes('上传测试用户'), `姓名区应显示姓名，实际：${photoPreviewInfo.panelText}`);
       assert.ok(photoPreviewInfo.titleCount >= 3, `旧版章节标题应至少渲染 3 个，实际：${photoPreviewInfo.titleCount}`);
+      assert.ok(photoPreviewInfo.sectionTitles.includes('个人优势') && photoPreviewInfo.sectionTitles.includes('工作经历') && photoPreviewInfo.sectionTitles.includes('教育经历'), `章节标题应使用旧版 navy 模板名称，实际：${photoPreviewInfo.sectionTitles.join(' / ')}`);
+      assert.ok(!photoPreviewInfo.sectionTitles.includes('个人简介') && !photoPreviewInfo.sectionTitles.includes('教育背景'), `不应再出现旧章节名，实际：${photoPreviewInfo.sectionTitles.join(' / ')}`);
       assertNoNewErrors(errors, errStart, '上传证件照');
     });
     if (scenario.failed) return;
@@ -565,12 +568,17 @@ async function runLocalScenario({ browser, reporter }) {
       const printState = await page.evaluate(() => {
         const root = document.getElementById('print-root');
         const style = document.getElementById('print-page-style');
+        const paper = root ? root.querySelector('.resume-paper') : null;
+        const nameEl = root ? root.querySelector('.name-panel h1') : null;
         return {
           hasPaper: Boolean(root && root.querySelector('.resume-paper')),
           buttonCount: root ? root.querySelectorAll('.btn').length : -1,
           target: root ? root.getAttribute('data-print-target') || '' : '',
           pageStyle: style ? style.textContent || '' : '',
           resumeBodyClass: document.body.classList.contains('print-target-resume'),
+          paperBg: paper ? getComputedStyle(paper).backgroundColor : '',
+          paperBorderColor: paper ? getComputedStyle(paper).borderLeftColor : '',
+          nameColor: nameEl ? getComputedStyle(nameEl).color : '',
         };
       });
       assert.ok(printState.hasPaper, '打印前应已在 #print-root 准备好简历纸张（不依赖 beforeprint）');
@@ -578,6 +586,9 @@ async function runLocalScenario({ browser, reporter }) {
       assert.equal(printState.target, 'resume', '打印区域应标记为 resume');
       assert.ok(/size:\s*A4/.test(printState.pageStyle) && /margin:\s*0/.test(printState.pageStyle), `应注入 A4 零边距 @page 规则，实际：${printState.pageStyle}`);
       assert.ok(printState.resumeBodyClass, '打印时应标记 body.print-target-resume');
+      assert.equal(printState.paperBg, 'rgb(255, 255, 255)', '打印纸张背景应为纯白');
+      assert.equal(printState.paperBorderColor, 'rgb(34, 63, 114)', '打印纸张竖条应为深蓝 #223F72');
+      assert.equal(printState.nameColor, 'rgb(34, 63, 114)', '打印姓名应为深蓝 #223F72');
 
       const pdfBuffer = Buffer.from(await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: true }));
       const pdfInfo = await inspectPdf(pdfBuffer);
