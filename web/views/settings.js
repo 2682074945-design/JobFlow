@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 设置：AI 模式、API Key、连接测试、数据导出/导入与演示数据重置
+// JobFlow — 设置：AI 模式、API Key、连接测试、数据导出/导入与演示数据重置
 import { escapeHtml, fmtDate } from '../lib/dom.js';
 import { spinner } from '../lib/ui.js';
 

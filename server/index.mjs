@@ -1,4 +1,4 @@
-// JobFlow 2.0 服务端入口：createApp({ dataDir, env, fetchImpl }) -> { server, store, ai }
+// JobFlow 服务端入口：createApp({ dataDir, env, fetchImpl }) -> { server, store, ai }
 import http from 'node:http'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
@@ -260,7 +260,7 @@ async function main() {
   try {
     app = await createApp({})
   } catch (err) {
-    console.error(`JobFlow 2.0 启动失败：${err && err.message ? err.message : err}`)
+    console.error(`JobFlow 启动失败：${err && err.message ? err.message : err}`)
     process.exit(1)
     return
   }
@@ -277,7 +277,7 @@ async function main() {
 
   server.listen(port, '127.0.0.1', () => {
     const status = ai.getStatus()
-    console.log(`JobFlow 2.0 已启动: http://127.0.0.1:${port}`)
+    console.log(`JobFlow 已启动: http://127.0.0.1:${port}`)
     if (status.mode === 'live') {
       console.log(`AI 模式: 在线模式（模型 ${status.textModel}，接口 ${status.baseUrl}）`)
     } else {
@@ -290,7 +290,7 @@ async function main() {
   const shutdown = (signal) => {
     if (closing) return
     closing = true
-    console.log(`\n收到 ${signal}，正在关闭 JobFlow 2.0 服务...`)
+    console.log(`\n收到 ${signal}，正在关闭 JobFlow 服务...`)
     server.close(() => {
       process.exit(0)
     })
@@ -305,7 +305,7 @@ async function main() {
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === __filename
 if (isDirectRun) {
   main().catch((err) => {
-    console.error(`JobFlow 2.0 启动失败：${err && err.message ? err.message : err}`)
+    console.error(`JobFlow 启动失败：${err && err.message ? err.message : err}`)
     process.exit(1)
   })
 }

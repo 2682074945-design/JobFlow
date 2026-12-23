@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 全局状态与 API 客户端（支持本地后端 + 演示模式模拟后端）
+// JobFlow — 全局状态与 API 客户端（支持本地后端 + 演示模式模拟后端）
 import { createMockBackend } from './mock-backend.js';
 import { toast, modal, confirmDialog, icons } from './ui.js';
 

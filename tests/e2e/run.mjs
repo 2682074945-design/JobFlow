@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// JobFlow 2.0 浏览器端到端测试（本地服务器流程 + 演示站流程）
+// JobFlow 浏览器端到端测试（本地服务器流程 + 演示站流程）
 // 使用 playwright-core + 本机 Chrome（无头模式），全程临时数据目录 + mock AI，不调用真实付费模型。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -506,7 +506,7 @@ async function runLocalScenario({ browser, reporter }) {
 
 async function main() {
   const reporter = createReporter();
-  console.log('JobFlow 2.0 浏览器 E2E 测试（本地服务器 + GitHub Pages 演示站）\n');
+  console.log('JobFlow 浏览器 E2E 测试（本地服务器 + GitHub Pages 演示站）\n');
 
   let browser = null;
   let browserInfo = '';

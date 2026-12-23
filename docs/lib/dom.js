@@ -1,4 +1,4 @@
-// JobFlow 2.0 — DOM 与格式化小工具（零依赖，浏览器原生 ES Module）
+// JobFlow — DOM 与格式化小工具（零依赖，浏览器原生 ES Module）
 
 export function $(selector, root) {
   const scope = root || (typeof document !== 'undefined' ? document : null);

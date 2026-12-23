@@ -1,4 +1,4 @@
-// JobFlow 2.0 共享数据模型与校验（schemaVersion: 2）
+// JobFlow 共享数据模型与校验（schemaVersion: 2）
 import { randomBytes } from 'node:crypto'
 
 export const SCHEMA_VERSION = 2

@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 投递看板视图（原生 ES Module，零构建）
+// JobFlow — 投递看板视图（原生 ES Module，零构建）
 // 看板/列表双视图、阶段推进（含「已发简历」绑定简历快照）、面试轮次与删除。
 
 const STAGES = ['todo', 'contacted', 'resume_sent', 'interviewing', 'offer', 'rejected'];

@@ -1,7 +1,7 @@
 {
   "name": "jobflow",
   "version": "2.0.0",
-  "description": "JobFlow 2.0 — 本地优先、自带 API Key 的 AI 求职全流程工作台（Web First）",
+  "description": "JobFlow — 本地优先、自带 API Key 的 AI 求职全流程工作台（Web First）",
   "type": "module",
   "private": false,
   "license": "MIT",

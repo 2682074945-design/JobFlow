@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 通用 UI 组件：toast / modal / confirm / icons / statusBadge / spinner
+// JobFlow — 通用 UI 组件：toast / modal / confirm / icons / statusBadge / spinner
 import { escapeHtml } from './dom.js';
 
 /* ------------------------------------------------------------------ */

@@ -1,4 +1,4 @@
-// JobFlow 2.0 — AI 模拟面试室（准备区 / 面试室 / 评估报告 / 历史记录）
+// JobFlow — AI 模拟面试室（准备区 / 面试室 / 评估报告 / 历史记录）
 // 原生 ES Module，不依赖 web/lib/*，使用 ctx.api / ctx.getState / ctx.refresh / ctx.toast / ctx.confirm / ctx.params。
 
 const STYLE_OPTIONS = [

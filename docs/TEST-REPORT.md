@@ -1,4 +1,4 @@
-# JobFlow 2.0 测试报告
+# JobFlow 测试报告
 
 > 本报告只记录**真实执行过**的命令与结果。测试全部使用系统临时数据目录、虚构测试数据与模拟 AI（`QWEN_API_KEY=''`），未调用任何真实付费模型接口，也未触碰仓库 `data/`。
 
@@ -123,7 +123,7 @@
   node -e "JSON.parse(require('fs').readFileSync('apps/extension/manifest.json','utf8'))"
   ```
 
-  结果：全部通过；`manifest_version=3`、`name="JobFlow 2.0 岗位采集助手"`、`version="2.0.0"`、权限 `["activeTab","scripting","storage"]`、`host_permissions=["http://127.0.0.1:4173/*","https://www.zhipin.com/*"]`、未请求 `<all_urls>`、未声明缺失的图标文件（未写 icons）。
+  结果：全部通过；`manifest_version=3`、`name="JobFlow 岗位采集助手"`、`version="2.0.0"`、权限 `["activeTab","scripting","storage"]`、`host_permissions=["http://127.0.0.1:4173/*","https://www.zhipin.com/*"]`、未请求 `<all_urls>`、未声明缺失的图标文件（未写 icons）。
 
 - 功能冒烟（使用临时脚本 `/tmp/test-extension.mjs`，不属于仓库测试；Chrome 无头模式 + 模拟 `chrome.tabs/scripting/storage` API + 真实本机 JobFlow 服务 4173）：
   - BOSS 直聘风格详情页（通过路由模拟 `https://www.zhipin.com/job_detail/test.html`）注入 `extract-job.js`：正确提取标题「AI 产品经理」、公司「示例未来科技有限公司」、地点「杭州」、薪资「25-40K·14薪」与 JD 正文，无警告。
@@ -146,7 +146,7 @@
 ### 已修复问题（修复后复测通过）
 
 - `web/lib/mock-backend.js`（owner B）原第 440 行对标题字符串做了展开运算，导致**演示模式**「AI 解析 JD」返回的关键词变成岗位标题单个字符。已改为与真实后端同源的技能/职能词典匹配并补齐兜底；复测示例 JD 解析关键词与真实后端逐项一致（`["产品经理","需求分析","大模型","Prompt","数据分析","用户研究"]`），演示站与本地流程 E2E 28/28 通过。
-- 交付前最终复核（协调者执行）：`npm test` 67/67 通过；`npm run check` 通过（扫描 113 个文本文件）；`npm run test:clean-install` 7/7 通过（复制 116 个发布文件）；`npm run build:demo` 后 `npm run test:e2e` 28/28 通过。README 已加入 3 张真实演示站截图（`assets/screenshots/`）。内部开发契约 `SPEC-2.0.md` 已移出公开仓库与 `docs/`。
+- 交付前最终复核（协调者执行）：`npm test` 67/67 通过；`npm run check` 通过（扫描 113 个文本文件）；`npm run test:clean-install` 7/7 通过（复制 116 个发布文件）；`npm run build:demo` 后 `npm run test:e2e` 28/28 通过。README 已加入 3 张真实演示站截图（`assets/screenshots/`）。内部开发契约文档已移出公开仓库与 `docs/`。
 
 ## 8. 复现方式
 

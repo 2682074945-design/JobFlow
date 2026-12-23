@@ -27,7 +27,7 @@ function fail(msg) {
 function checkNodeVersion() {
   const major = Number(String(process.versions.node || '0').split('.')[0])
   if (!Number.isFinite(major) || major < 18) {
-    fail(`Node.js 版本过低（当前 ${process.versions.node}），JobFlow 2.0 需要 Node.js 18 及以上版本。请升级后重试。`)
+    fail(`Node.js 版本过低（当前 ${process.versions.node}），JobFlow 需要 Node.js 18 及以上版本。请升级后重试。`)
   }
 }
 
@@ -58,7 +58,7 @@ function ensureDependencies() {
     if (hasLock) {
       log('npm install 失败，请检查网络后重试；也可以手动执行 npm install。')
     }
-    fail('依赖安装失败，无法启动 JobFlow 2.0。')
+    fail('依赖安装失败，无法启动 JobFlow。')
   }
 }
 
@@ -164,7 +164,7 @@ async function main() {
   }
 
   log('')
-  log(`JobFlow 2.0 已就绪: ${url}`)
+  log(`JobFlow 已就绪: ${url}`)
   log('提示：按 Ctrl+C 可停止服务；首次使用建议先到「设置」页填写千问 API Key（不填也能以模拟模式体验）。')
   if (!noOpen) {
     log('正在打开浏览器...')

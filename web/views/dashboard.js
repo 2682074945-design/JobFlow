@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 仪表盘
+// JobFlow — 仪表盘
 import { escapeHtml, fmtDate, fmtDateTime, formatRelative } from '../lib/dom.js';
 import { statusBadge } from '../lib/ui.js';
 

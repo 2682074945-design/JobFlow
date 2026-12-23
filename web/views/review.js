@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 真实面试复盘（逐字稿 → 问答切分 → 逐题点评 → 复盘记录）
+// JobFlow — 真实面试复盘（逐字稿 → 问答切分 → 逐题点评 → 复盘记录）
 // 原生 ES Module，不依赖 web/lib/*，使用 ctx.api / ctx.getState / ctx.refresh / ctx.toast / ctx.confirm / ctx.params。
 
 const DIMENSIONS = [

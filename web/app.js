@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 应用外壳、路由与全局增强
+// JobFlow — 应用外壳、路由与全局增强
 import dashboardView from './views/dashboard.js';
 import resumeView from './views/resume.js';
 import jobsView from './views/jobs.js';

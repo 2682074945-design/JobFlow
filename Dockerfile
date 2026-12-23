@@ -1,4 +1,4 @@
-# JobFlow 2.0 服务端镜像（容器内监听 4173，由 docker-compose 仅映射到本机 127.0.0.1）
+# JobFlow 服务端镜像（容器内监听 4173，由 docker-compose 仅映射到本机 127.0.0.1）
 FROM node:20-alpine
 
 ENV NODE_ENV=production \

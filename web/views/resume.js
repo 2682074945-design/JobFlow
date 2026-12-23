@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 简历中心：个人经历库、导入解析、简历版本、编辑、A4 预览与 AI 优化
+// JobFlow — 简历中心：个人经历库、导入解析、简历版本、编辑、A4 预览与 AI 优化
 import { escapeHtml, fmtDate, formatRelative } from '../lib/dom.js';
 import { spinner } from '../lib/ui.js';
 

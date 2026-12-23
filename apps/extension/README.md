@@ -1,4 +1,4 @@
-# JobFlow 2.0 岗位采集助手（Chrome 扩展）
+# JobFlow 岗位采集助手（Chrome 扩展）
 
 可选的浏览器扩展：在招聘网站（如 BOSS 直聘）的岗位详情页**手动点击**「读取当前岗位」，确认/编辑预览后保存到本机 JobFlow 工作台。不安装扩展也完全不影响网页版全部功能。
 
@@ -30,7 +30,7 @@
 2. 打开 Chrome（或 Edge）浏览器，地址栏输入 `chrome://extensions`（Edge 为 `edge://extensions`）并回车。
 3. 打开右上角的「开发者模式」开关。
 4. 点击左上角「加载已解压的扩展程序」，选择本仓库的 `apps/extension` 目录。
-5. 建议把「JobFlow 2.0 岗位采集助手」固定到工具栏，方便随时打开。
+5. 建议把「JobFlow 岗位采集助手」固定到工具栏，方便随时打开。
 
 ## 使用流程
 
@@ -53,4 +53,4 @@ node -e "JSON.parse(require('fs').readFileSync('apps/extension/manifest.json','u
 - **提示「未检测到本机 JobFlow 服务」**：请在项目根目录运行 `npm start`，确认 <http://127.0.0.1:4173/api/health> 可以访问后点击弹窗里的「刷新」。
 - **提示「当前页面不支持读取」**：Chrome 内置页面（`chrome://`、扩展商店等）禁止脚本注入，请切换到招聘网站岗位页再读取。
 - **岗位链接是本机地址或无法打开**：扩展只保存页面上的链接文本，不会打开或登录招聘网站。
-- **修改了服务端口**：JobFlow 2.0 默认监听 `127.0.0.1:4173`；如修改端口，需要同步修改 `apps/extension/manifest.json` 的 `host_permissions` 与 `popup.js` 中的 `API_BASE`，并在 `chrome://extensions` 中点击刷新。
+- **修改了服务端口**：JobFlow 默认监听 `127.0.0.1:4173`；如修改端口，需要同步修改 `apps/extension/manifest.json` 的 `host_permissions` 与 `popup.js` 中的 `API_BASE`，并在 `chrome://extensions` 中点击刷新。

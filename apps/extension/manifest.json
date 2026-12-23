@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "JobFlow 2.0 岗位采集助手",
+  "name": "JobFlow 岗位采集助手",
   "version": "2.0.0",
   "description": "在求职网站上手动读取当前岗位信息，确认后保存到本机 JobFlow 工作台，并查看本机投递概况。不接触 API Key，不自动发送消息或投递。",
   "permissions": [
@@ -13,7 +13,7 @@
     "https://www.zhipin.com/*"
   ],
   "action": {
-    "default_title": "JobFlow 2.0 岗位采集",
+    "default_title": "JobFlow 岗位采集",
     "default_popup": "popup.html"
   }
 }

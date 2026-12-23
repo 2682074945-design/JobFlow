@@ -1,4 +1,4 @@
-// JobFlow 2.0 E2E 公共工具：Chrome 启动探测、响应等待、步骤报告与失败截图
+// JobFlow E2E 公共工具：Chrome 启动探测、响应等待、步骤报告与失败截图
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -1,6 +1,6 @@
-# JobFlow 2.0 部署指南
+# JobFlow 部署指南
 
-JobFlow 2.0 有两种使用形态：
+JobFlow 有两种使用形态：
 
 1. **本地部署（完整功能，推荐）**：在本机运行 Node 服务，数据保存在本机 `data/`，可配置自己的 API Key 使用真实模型。
 2. **GitHub Pages 静态演示站（零后端）**：把 `docs/` 目录发布为静态站点，使用虚构示例数据与浏览器内模拟 AI，适合在线展示与体验。
@@ -67,7 +67,7 @@ npm run test:e2e          # 浏览器 E2E（需本机 Chrome）
    https://<你的 GitHub 用户名>.github.io/<仓库名>/
    ```
 
-   例如仓库名为 `jobflow-2.0`，地址为 `https://<用户名>.github.io/jobflow-2.0/`。
+   例如仓库名为 `JobFlow`，地址为 `https://<用户名>.github.io/JobFlow/`。
 
 ### 2.2 可选方式：GitHub Actions 工作流
 
@@ -121,8 +121,8 @@ docker compose down
 - 修改端口示例：`PORT=4180 docker compose up -d` 并同步修改 compose 的端口映射。
 
 ```bash
-docker build -t jobflow-2.0 .
-docker run --rm -p 127.0.0.1:4173:4173 -v "$(pwd)/data:/app/data" jobflow-2.0
+docker build -t jobflow .
+docker run --rm -p 127.0.0.1:4173:4173 -v "$(pwd)/data:/app/data" jobflow
 ```
 
 ---

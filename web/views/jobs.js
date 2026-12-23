@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 岗位中心视图（原生 ES Module，零构建）
+// JobFlow — 岗位中心视图（原生 ES Module，零构建）
 // 只通过 ctx 提供的能力与后端交互，不直接 import web/lib/*。
 
 const PRIORITY_LABELS = { high: '高优先级', medium: '中优先级', low: '低优先级' };

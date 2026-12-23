@@ -1,4 +1,4 @@
-# JobFlow 2.0
+# JobFlow
 
 > 本地优先、自带 API Key 的 AI 求职全流程工作台：个人经历库 → 简历版本 → 岗位中心 → 投递看板 → AI 模拟面试 → 真实面试复盘 → 求职分析，一条链路走完。
 
@@ -8,9 +8,9 @@
 
 无需安装、无需后端、不发起任何外部请求：
 
-**<https://2682074945-design.github.io/jobflow-2.0/>**
+**<https://2682074945-design.github.io/JobFlow/>**
 
-仓库地址：<https://github.com/2682074945-design/jobflow-2.0>
+仓库地址：<https://github.com/2682074945-design/JobFlow>
 
 演示站使用纯虚构示例数据（`examples/demo-data.json`）与浏览器内模拟 AI，可直接体验全部页面与主要流程（新建简历、解析岗位、生成定制简历与话术、推进投递、模拟面试、复盘分析等）；演示模式下的改动保存在浏览器 `localStorage`，设置页可一键重置演示数据。
 
@@ -52,8 +52,8 @@
 环境要求：**Node.js ≥ 18**（开发验证使用 Node 24）。运行时依赖只有 `mammoth`（解析 docx）与 `pdfjs-dist`（解析 PDF），无原生编译依赖。
 
 ```bash
-git clone https://github.com/2682074945-design/jobflow-2.0.git
-cd jobflow-2.0
+git clone https://github.com/2682074945-design/JobFlow.git
+cd JobFlow
 npm install
 npm start
 ```

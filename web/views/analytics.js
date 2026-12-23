@@ -1,4 +1,4 @@
-// JobFlow 2.0 — 求职分析视图（原生 ES Module，零构建）
+// JobFlow — 求职分析视图（原生 ES Module，零构建）
 // 全部图表使用本地 CSS / 手写 SVG，不依赖任何外部库或 CDN。
 
 const STAGE_LABELS = {

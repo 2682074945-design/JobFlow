@@ -1,13 +1,13 @@
-# JobFlow 2.0 架构说明
+# JobFlow 架构说明
 
-JobFlow 2.0 采用 **Web First + 本地优先** 架构：前端零构建（原生 ES Modules + 原生 CSS），后端是只监听 `127.0.0.1` 的轻量 Node.js 服务，数据以 JSON 文件保存在本机；同一份前端代码既可作为本地工作台连接后端，也可在 GitHub Pages 上用浏览器内模拟后端运行静态演示站。
+JobFlow 采用 **Web First + 本地优先** 架构：前端零构建（原生 ES Modules + 原生 CSS），后端是只监听 `127.0.0.1` 的轻量 Node.js 服务，数据以 JSON 文件保存在本机；同一份前端代码既可作为本地工作台连接后端，也可在 GitHub Pages 上用浏览器内模拟后端运行静态演示站。
 
 ---
 
 ## 1. 目录结构
 
 ```text
-jobflow-2.0/
+JobFlow/
 ├── server/                      # 本机 Node 服务（无框架，基于 node:http）
 │   ├── index.mjs                # createApp({dataDir, env, fetchImpl})、静态文件与直接启动入口
 │   ├── http-utils.mjs           # 迷你路由器、JSON 读写、统一错误响应、请求体 10MB 限制
