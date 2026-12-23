@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>JobFlow · AI 求职工作台</title>
+  <meta name="description" content="JobFlow 2.0 — 本地优先、自带 API Key 的 AI 求职全流程工作台：简历、岗位、投递、模拟面试、复盘与求职分析。">
+  <meta name="theme-color" content="#ff7a45">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='36' r='22' fill='%23ffb199'/%3E%3Ccircle cx='32' cy='36' r='22' fill='%23ff7a45' opacity='.35'/%3E%3Cpath d='M32 14c4-8 14-8 16-4-4 5-10 7-16 4z' fill='%232f9e6e'/%3E%3Cpath d='M32 14c-4-6-10-6-12-2 3 4 8 5 12 2z' fill='%2367c59a'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./views/jobs.css">
+  <link rel="stylesheet" href="./views/applications.css">
+  <link rel="stylesheet" href="./views/analytics.css">
+  <link rel="stylesheet" href="./views/interview.css">
+  <link rel="stylesheet" href="./views/review.css">
+  <script src="./demo-flag.js"></script>
+</head>
+<body>
+  <div id="app" data-testid="app">
+    <div class="app-boot" role="status" aria-live="polite">
+      <div class="app-boot-logo" aria-hidden="true">🍑</div>
+      <div class="app-boot-name">JobFlow</div>
+      <div class="app-boot-tip">正在启动 AI 求职工作台…</div>
+      <div class="app-boot-bar" aria-hidden="true"><span></span></div>
+    </div>
+  </div>
+  <noscript>
+    <div class="noscript-notice">JobFlow 需要启用 JavaScript 才能运行，请在现代浏览器中打开并启用 JavaScript。</div>
+  </noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

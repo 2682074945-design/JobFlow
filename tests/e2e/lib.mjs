@@ -1,0 +1,244 @@
+// JobFlow 2.0 E2E 公共工具：Chrome 启动探测、响应等待、步骤报告与失败截图
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+
+/* ------------------------------ 报告器 ------------------------------ */
+export function createReporter() {
+  const results = [];
+  const shotDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-e2e-shots-'));
+  let passed = 0;
+  let failed = 0;
+  let skipped = 0;
+
+  function log(line) {
+    console.log(line);
+  }
+
+  return {
+    shotDir,
+    get passed() { return passed; },
+    get failed() { return failed; },
+    get skipped() { return skipped; },
+    get total() { return passed + failed + skipped; },
+    results,
+    log,
+    pass(name) {
+      passed += 1;
+      results.push({ name, ok: true });
+      log(`✓ ${name}`);
+    },
+    fail(name, err) {
+      failed += 1;
+      const message = err && err.message ? err.message : String(err);
+      results.push({ name, ok: false, message });
+      log(`✗ ${name} — ${message}`);
+    },
+    skip(name) {
+      skipped += 1;
+      results.push({ name, ok: null, skipped: true });
+      log(`- 跳过 ${name}（前序步骤失败）`);
+    },
+    async saveScreenshot(page, name) {
+      if (!page || (typeof page.isClosed === 'function' && page.isClosed())) return '';
+      const safe = String(name).replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 60) || 'failure';
+      const file = path.join(shotDir, `${Date.now()}-${safe}.png`);
+      try {
+        await page.screenshot({ path: file, fullPage: true });
+        return file;
+      } catch {
+        return '';
+      }
+    },
+    cleanupShots() {
+      // 没有失败时不保留空目录
+      if (failed === 0) {
+        try { fs.rmSync(shotDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+    },
+  };
+}
+
+/* ------------------------------ 场景步骤执行器 ------------------------------ */
+export function createScenario({ reporter, title }) {
+  let page = null;
+  let failed = false;
+  let skipped = 0;
+
+  return {
+    setPage(next) { page = next; },
+    get page() { return page; },
+    get failed() { return failed; },
+    get skipped() { return skipped; },
+    async step(name, fn) {
+      const full = `[${title}] ${name}`;
+      if (failed) {
+        reporter.skip(full);
+        return false;
+      }
+      try {
+        await fn();
+        reporter.pass(full);
+        return true;
+      } catch (err) {
+        failed = true;
+        const message = err && err.message ? err.message : String(err);
+        reporter.fail(full, err);
+        if (page) {
+          const shot = await reporter.saveScreenshot(page, `${title}-${name}`);
+          if (shot) reporter.log(`  截图已保存：${shot}`);
+        } else {
+          reporter.log(`  错误详情：${message}`);
+        }
+        return false;
+      }
+    },
+  };
+}
+
+/* ------------------------------ 浏览器启动 ------------------------------ */
+export function chromeCandidates() {
+  const candidates = [];
+  if (process.env.JOBFLOW_CHROME_PATH) candidates.push(process.env.JOBFLOW_CHROME_PATH);
+  if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'
+    );
+  } else if (process.platform === 'win32') {
+    candidates.push(
+      'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+      'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'
+    );
+  } else {
+    candidates.push(
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/snap/bin/chromium'
+    );
+  }
+  return candidates.filter((file) => {
+    try { return fs.statSync(file).isFile(); } catch { return false; }
+  });
+}
+
+export async function launchBrowser() {
+  const headless = process.env.JOBFLOW_E2E_HEADLESS !== '0';
+  const args = process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : [];
+  const errors = [];
+  for (const executablePath of chromeCandidates()) {
+    try {
+      const browser = await chromium.launch({ executablePath, headless, args });
+      return { browser, info: `本机 Chrome（${executablePath}）headless=${headless}` };
+    } catch (err) {
+      errors.push(`${executablePath}: ${err.message}`);
+    }
+  }
+  for (const channel of ['chrome', 'msedge']) {
+    try {
+      const browser = await chromium.launch({ channel, headless, args });
+      return { browser, info: `channel=${channel} headless=${headless}` };
+    } catch (err) {
+      errors.push(`channel ${channel}: ${err.message}`);
+    }
+  }
+  try {
+    const browser = await chromium.launch({ headless, args });
+    return { browser, info: `playwright 默认 Chromium headless=${headless}` };
+  } catch (err) {
+    errors.push(`默认 Chromium: ${err.message}`);
+  }
+  throw new Error(`未能启动可用浏览器，请安装 Google Chrome 或设置 JOBFLOW_CHROME_PATH：\n${errors.join('\n')}`);
+}
+
+/* ------------------------------ 页面错误收集 ------------------------------ */
+export function attachErrorCollectors(page, sink) {
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') {
+      sink.push(`console.error: ${msg.text()}`);
+    }
+  });
+  page.on('pageerror', (err) => {
+    sink.push(`pageerror: ${err && err.message ? err.message : String(err)}`);
+  });
+}
+
+export function assertNoNewErrors(errors, fromIndex, contextLabel) {
+  if (errors.length > fromIndex) {
+    const list = errors.slice(fromIndex).join(' | ');
+    throw new Error(`${contextLabel || '页面'}出现报错：${list}`);
+  }
+}
+
+export function clearErrors(errors) {
+  errors.length = 0;
+}
+
+/* ------------------------------ 等待与断言帮助 ------------------------------ */
+export async function waitVisible(page, selector, timeout = 15000) {
+  return page.waitForSelector(selector, { state: 'visible', timeout });
+}
+
+export function waitResponse(page, method, pathMatcher, timeout = 20000) {
+  const re = pathMatcher instanceof RegExp ? pathMatcher : null;
+  const exact = typeof pathMatcher === 'string' ? pathMatcher : null;
+  return page.waitForResponse((resp) => {
+    if (resp.request().method() !== method) return false;
+    let pathname = '';
+    try {
+      pathname = new URL(resp.url()).pathname;
+    } catch {
+      return false;
+    }
+    return re ? re.test(pathname) : pathname === exact;
+  }, { timeout });
+}
+
+export async function waitResponseOk(promise, label) {
+  const resp = await promise;
+  if (!resp.ok()) {
+    throw new Error(`${label || '接口'} 返回 HTTP ${resp.status()}`);
+  }
+  return resp;
+}
+
+export async function waitForText(page, selector, pattern, timeout = 15000) {
+  const source = pattern instanceof RegExp ? pattern.source : String(pattern);
+  const flags = pattern instanceof RegExp ? (pattern.flags.includes('g') ? pattern.flags : pattern.flags) : '';
+  await page.waitForFunction(({ selector, source, flags }) => {
+    const el = document.querySelector(selector);
+    if (!el) return false;
+    const text = el.textContent || '';
+    try {
+      return new RegExp(source, flags).test(text);
+    } catch {
+      return text.includes(source);
+    }
+  }, { selector, source, flags }, { timeout });
+}
+
+export async function countOf(page, selector) {
+  return page.locator(selector).count();
+}
+
+export async function bodyText(page) {
+  return page.evaluate(() => document.body ? document.body.innerText : '');
+}
+
+export async function getFreePort() {
+  const net = await import('node:net');
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}

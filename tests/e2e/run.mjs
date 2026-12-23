@@ -1,0 +1,545 @@
+#!/usr/bin/env node
+// JobFlow 2.0 浏览器端到端测试（本地服务器流程 + 演示站流程）
+// 使用 playwright-core + 本机 Chrome（无头模式），全程临时数据目录 + mock AI，不调用真实付费模型。
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  attachErrorCollectors,
+  assertNoNewErrors,
+  countOf,
+  createReporter,
+  createScenario,
+  getFreePort,
+  launchBrowser,
+  waitForText,
+  waitResponse,
+  waitResponseOk,
+  waitVisible,
+} from './lib.mjs';
+import { runDemoScenario } from './demo.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..', '..');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const LOCAL_JD = [
+  '岗位：AI 产品经理',
+  '公司：示例未来科技有限公司',
+  '工作地点：杭州',
+  '薪资：20k-35k',
+  '岗位职责：',
+  '1. 负责 AI 产品需求分析与 PRD 撰写；',
+  '2. 推动大模型能力落地并设计 Prompt 与评测指标；',
+  '3. 结合数据分析与用户研究迭代产品。',
+  '任职要求：',
+  '1. 本科及以上学历，2 年以上产品经验；',
+  '2. 熟悉 Prompt 工程、数据分析与用户研究；',
+  '3. 有 AI 工具类产品经验优先。',
+].join('\n');
+
+const LOCAL_RESUME_TEXT = [
+  '测试用户',
+  '求职方向：AI 产品经理',
+  '所在城市：杭州',
+  '邮箱：test@example.com',
+  '个人简介：2 年产品经验，熟悉需求分析、数据分析与 Prompt 工程。',
+  '专业技能：需求分析，数据分析，Prompt 工程，用户研究',
+  '教育背景',
+  '江州大学 信息管理与信息系统 本科 2018-09 - 2022-06',
+  '- 主修数据库原理与统计学，GPA 3.7/4.0，连续 3 学期获校级一等奖学金',
+  '工作经历',
+  '星河示例科技有限公司 产品经理实习生 2022-07 - 2023-01',
+  '- 负责智能错题本需求调研与 PRD 撰写，访谈 18 位用户与 6 位教师',
+  '- 推动错题解析接入大模型，人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%',
+  '项目经历',
+  '小满模拟面试助手 项目负责人 2023-09 - 2023-12',
+  '- 设计 6 类面试题型与五维评分报告，邀请 15 位同学试用，报告生成成功率达到 96%',
+].join('\n');
+
+const LOCAL_TRANSCRIPT = [
+  '问：请先做一个简短的自我介绍，并说明为什么想做 AI 产品经理。',
+  '答：面试官您好，我是测试用户，有 2 年产品经验。我在星河示例科技负责智能错题本，推动错题解析接入大模型，把录入耗时从 3 分钟降到 20 秒，功能使用率提升 42%。',
+  '问：请讲一个你主导的需求从调研到上线的完整案例，你具体做了什么？',
+  '答：我先访谈 18 位用户和 6 位教师，梳理 4 类高频场景并输出 PRD，再推动大模型解析上线，最后通过每周 12 项指标的数据看板跟踪效果。',
+  '问：如果 AI 回答质量不稳定，你会怎么设计评测和迭代机制？',
+  '答：我会先抽样统计错误类型，再建立覆盖高频题型的评测集，让老师按准确性、完整性和可读性打分，线上再看采纳率和追问率，每周复盘并沉淀 bad case。',
+].join('\n');
+
+async function startLocalServer() {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-e2e-data-'));
+  const port = await getFreePort();
+  const env = {
+    ...process.env,
+    JOBFLOW_DATA_DIR: dataDir,
+    PORT: String(port),
+    QWEN_API_KEY: '',
+    DASHSCOPE_API_KEY: '',
+    NO_OPEN: '1',
+  };
+  const child = spawn(process.execPath, ['server/index.mjs'], {
+    cwd: ROOT,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let logs = '';
+  child.stdout.on('data', (chunk) => { logs += chunk.toString(); });
+  child.stderr.on('data', (chunk) => { logs += chunk.toString(); });
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  let health = null;
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) break;
+    try {
+      const res = await fetch(`${baseUrl}/api/health`);
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.ok) {
+          health = data;
+          break;
+        }
+      }
+    } catch {
+      // 服务尚未就绪，继续等待
+    }
+    await sleep(150);
+  }
+  if (!health) {
+    try { child.kill('SIGTERM'); } catch { /* ignore */ }
+    try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    throw new Error(`本地服务启动失败（端口 ${port}，数据目录 ${dataDir}）：\n${logs.slice(-1200)}`);
+  }
+  return {
+    child,
+    baseUrl,
+    dataDir,
+    port,
+    health,
+    logs: () => logs,
+    close: async () => {
+      try { child.kill('SIGTERM'); } catch { /* ignore */ }
+      await new Promise((resolve) => {
+        if (child.exitCode !== null) {
+          resolve();
+          return;
+        }
+        const timer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch { /* ignore */ }
+          resolve();
+        }, 3000);
+        child.once('exit', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+      });
+      try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    },
+  };
+}
+
+async function runLocalScenario({ browser, reporter }) {
+  const scenario = createScenario({ reporter, title: '本地服务' });
+  const errors = [];
+  let server = null;
+  let context = null;
+
+  try {
+    await scenario.step('启动本地服务（临时数据目录 + 无 Key 模拟模式）', async () => {
+      server = await startLocalServer();
+      assert.equal(server.health.ok, true, '健康检查应返回 ok');
+      assert.equal(server.health.ai && server.health.ai.mode, 'mock', '无 Key 时应为 mock 模式');
+      reporter.log(`  本地服务已就绪：${server.baseUrl}（数据目录 ${server.dataDir}）`);
+    });
+    if (scenario.failed) return;
+
+    const baseUrl = server.baseUrl;
+    context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' });
+    const page = await context.newPage();
+    attachErrorCollectors(page, errors);
+    scenario.setPage(page);
+
+    /* ------------------------------ 1. 首页 ------------------------------ */
+    await scenario.step('首页加载显示 dashboard-view 与模拟模式横幅', async () => {
+      const errStart = errors.length;
+      await page.goto(`${baseUrl}/`, { waitUntil: 'load' });
+      await waitVisible(page, '[data-testid="app-shell"]');
+      await waitVisible(page, '[data-testid="dashboard-view"]');
+      await waitVisible(page, '[data-testid="ai-mode-banner"]');
+      const banner = await page.locator('[data-testid="ai-mode-banner"]').innerText();
+      assert.ok(/模拟|API Key/.test(banner), `无 Key 横幅应提示模拟模式，实际：${banner}`);
+      assert.ok(!/演示模式/.test(banner), '本地模式不应显示演示模式横幅');
+      assertNoNewErrors(errors, errStart, '首页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 2. 简历页 ------------------------------ */
+    await scenario.step('简历页：填写经历库保存 → 新建主简历并显示 → 导入文本解析 → 保存', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-resume"]').click();
+      await waitVisible(page, '[data-testid="resume-view"]');
+      await waitVisible(page, '[data-testid="profile-form"]');
+      await page.locator('[data-testid="profile-form"] [data-bind="basic.name"]').fill('测试用户');
+      await page.locator('[data-testid="profile-form"] [data-bind="basic.title"]').fill('AI 产品经理');
+      await page.locator('[data-testid="profile-form"] [data-bind="basic.email"]').fill('test@example.com');
+      await page.locator('[data-testid="profile-form"] [data-bind="basic.location"]').fill('杭州');
+      await page.locator('[data-testid="profile-form"] [data-bind="basic.summary"]').fill('2 年产品经验，熟悉需求分析、数据分析与 Prompt 工程。');
+      await page.locator('[data-testid="profile-form"] [data-bind="skills"]').fill('需求分析，数据分析，Prompt 工程，用户研究');
+
+      const saveProfileResp = waitResponse(page, 'PUT', '/api/profile');
+      await page.locator('[data-testid="profile-save"]').click();
+      await waitResponseOk(saveProfileResp, '保存经历库');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-testid="profile-form"] [data-bind="basic.name"]');
+        return el && el.value === '测试用户';
+      }, null, { timeout: 10000 });
+
+      const createResp = waitResponse(page, 'POST', '/api/resumes');
+      await page.locator('[data-testid="resume-new"]').click();
+      await waitResponseOk(createResp, '新建主简历');
+      await waitVisible(page, '[data-testid="resume-item"]');
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="resume-item"]').length >= 1, null, { timeout: 10000 });
+      const listText = await page.locator('[data-testid="resume-list"]').innerText();
+      assert.ok(listText.includes('主简历'), `新建主简历后列表应包含「主简历」，实际：${listText.slice(0, 120)}`);
+      await waitVisible(page, '[data-testid="resume-editor"]');
+      await waitVisible(page, '[data-testid="resume-content"]');
+      await waitVisible(page, '[data-testid="resume-preview"]');
+
+      const saveResumeResp = waitResponse(page, 'PUT', /^\/api\/resumes\/[^/]+$/);
+      await page.locator('[data-testid="resume-save"]').click();
+      await waitResponseOk(saveResumeResp, '保存简历');
+
+      // 导入文本解析（可选流程）
+      await page.locator('[data-testid="resume-import-text"]').fill(LOCAL_RESUME_TEXT);
+      const structResp = waitResponse(page, 'POST', '/api/resumes/structure');
+      await page.locator('[data-testid="resume-import-parse"]').click();
+      await waitResponseOk(structResp, '解析简历文本');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-testid="profile-form"] [data-bind="basic.name"]');
+        return el && String(el.value || '').trim().length > 0;
+      }, null, { timeout: 10000 });
+      const parsedName = await page.locator('[data-testid="profile-form"] [data-bind="basic.name"]').inputValue();
+      assert.ok(parsedName.includes('测试用户'), `解析结果应包含姓名「测试用户」，实际：${parsedName}`);
+      const saveProfileResp2 = waitResponse(page, 'PUT', '/api/profile');
+      await page.locator('[data-testid="profile-save"]').click();
+      await waitResponseOk(saveProfileResp2, '保存解析后的经历库');
+      assertNoNewErrors(errors, errStart, '简历页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 3. 岗位页 ------------------------------ */
+    await scenario.step('岗位页：粘贴 JD 解析保存 → 匹配分析出现分数 → 生成定制简历 → 打招呼话术', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-jobs"]').click();
+      await waitVisible(page, '[data-testid="jobs-view"]');
+      await waitVisible(page, '[data-testid="job-add-text"]');
+      await page.locator('[data-testid="job-add-text"]').fill(LOCAL_JD);
+
+      const parseResp = waitResponse(page, 'POST', '/api/jobs/parse');
+      await page.locator('[data-testid="job-add-parse"]').click();
+      await waitResponseOk(parseResp, '解析 JD');
+      await waitVisible(page, '[data-testid="job-add-parsed"]');
+      await page.waitForFunction(() => {
+        const title = document.querySelector('[data-testid="job-add-title"]');
+        const company = document.querySelector('[data-testid="job-add-company"]');
+        return (title && /AI 产品经理/.test(title.value)) || (company && /示例未来科技/.test(company.value));
+      }, null, { timeout: 10000 });
+
+      const saveResp = waitResponse(page, 'POST', '/api/jobs');
+      await page.locator('[data-testid="job-add-save"]').click();
+      await waitResponseOk(saveResp, '保存岗位');
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid="job-item"]').length >= 1, null, { timeout: 10000 });
+      const jobListText = await page.locator('[data-testid="job-list"]').innerText();
+      assert.ok(/示例未来科技|AI 产品经理/.test(jobListText), `岗位列表应出现新增岗位，实际：${jobListText.slice(0, 120)}`);
+
+      await waitVisible(page, '[data-testid="job-analyze"]');
+      const analyzeResp = waitResponse(page, 'POST', /^\/api\/jobs\/[^/]+\/analyze$/);
+      await page.locator('[data-testid="job-analyze"]').click();
+      await waitResponseOk(analyzeResp, '匹配分析');
+      await waitVisible(page, '[data-testid="job-score"]', 15000);
+      await waitForText(page, '[data-testid="job-score"]', /\d/);
+
+      const tailorResp = waitResponse(page, 'POST', /^\/api\/jobs\/[^/]+\/tailor$/);
+      await page.locator('[data-testid="job-tailor"]').click();
+      await waitResponseOk(tailorResp, '生成定制简历');
+      await waitVisible(page, '[data-testid="job-tailored-info"]', 15000);
+      await waitVisible(page, '[data-testid="job-tailor-link"]', 15000);
+
+      const greetingResp = waitResponse(page, 'POST', /^\/api\/jobs\/[^/]+\/greeting$/);
+      await page.locator('[data-testid="job-greeting"]').click();
+      await waitResponseOk(greetingResp, '生成打招呼话术');
+      await waitVisible(page, '[data-testid="job-greeting-text"]', 15000);
+      const greetingText = (await page.locator('[data-testid="job-greeting-text"]').innerText()).trim();
+      assert.ok(greetingText.length >= 10, `打招呼话术内容过短：${greetingText}`);
+      assertNoNewErrors(errors, errStart, '岗位页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 4. 投递页 ------------------------------ */
+    await scenario.step('投递页：app-create 创建投递 → 推进已发简历（弹窗选简历锁定快照）→ 添加面试轮次', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-applications"]').click();
+      await waitVisible(page, '[data-testid="applications-view"]');
+      await waitVisible(page, '[data-testid="app-create"]');
+      await page.locator('[data-testid="app-create"]').click();
+      await waitVisible(page, '[data-testid="app-create-job"]', 10000);
+      await page.locator('[data-testid="app-create-job"]').selectOption({ index: 0 });
+      await page.locator('[data-testid="app-create-notes"]').fill('E2E 自动化测试投递');
+
+      const createResp = waitResponse(page, 'POST', '/api/applications');
+      await page.locator('[data-testid="app-create-confirm"]').click();
+      await waitResponseOk(createResp, '创建投递');
+      await waitVisible(page, '[data-testid="applications-board"]');
+      await page.waitForSelector('[data-testid="app-card"]', { state: 'visible', timeout: 10000 });
+
+      const stageResp = waitResponse(page, 'POST', /^\/api\/applications\/[^/]+\/stage$/);
+      await page.locator('[data-testid="app-card"] [data-testid="app-stage-select"]').first().selectOption('resume_sent');
+      await waitVisible(page, '[data-testid="app-resume-pick"]', 10000);
+      await page.locator('[data-testid="app-resume-pick"]').selectOption({ index: 0 });
+      await page.locator('[data-testid="app-resume-confirm"]').click();
+      await waitResponseOk(stageResp, '推进到已发简历');
+      await page.waitForSelector('[data-testid="app-card"][data-stage="resume_sent"]', { state: 'visible', timeout: 10000 });
+      const sentCardText = await page.locator('[data-testid="app-card"][data-stage="resume_sent"]').innerText();
+      assert.ok(sentCardText.includes('发送快照'), `进入已发简历后应显示发送快照，实际：${sentCardText.slice(0, 160)}`);
+
+      const itvResp = waitResponse(page, 'POST', /^\/api\/applications\/[^/]+\/interviews$/);
+      await page.locator('[data-testid="app-card"] [data-testid="app-add-interview"]').first().click();
+      await waitVisible(page, '[data-testid="app-interview-confirm"]', 10000);
+      await page.locator('[data-testid="app-interview-confirm"]').click();
+      await waitResponseOk(itvResp, '添加面试轮次');
+      await page.waitForSelector('[data-testid="app-card"][data-stage="interviewing"]', { state: 'visible', timeout: 10000 });
+      const interviewingCardText = await page.locator('[data-testid="app-card"][data-stage="interviewing"]').innerText();
+      assert.ok(/面试中/.test(interviewingCardText) && /1 轮/.test(interviewingCardText), `添加面试后卡片应自动进入面试中并显示 1 轮，实际：${interviewingCardText.slice(0, 160)}`);
+      assertNoNewErrors(errors, errStart, '投递页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 5. 模拟面试页 ------------------------------ */
+    await scenario.step('模拟面试页：选择岗位/简历 → interview-start → 作答 2 题 → finish → report 出现总分', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-interview"]').click();
+      await waitVisible(page, '[data-testid="interview-view"]');
+      await waitVisible(page, '[data-testid="interview-setup"]');
+      await page.locator('[data-testid="interview-job"]').selectOption({ index: 1 });
+      await page.waitForTimeout(200);
+      await waitVisible(page, '[data-testid="interview-setup"]');
+      const resumeSel = page.locator('[data-testid="interview-resume"]');
+      if (await resumeSel.isVisible() && !(await resumeSel.isDisabled())) {
+        const optionCount = await resumeSel.locator('option').count();
+        if (optionCount > 1) await resumeSel.selectOption({ index: 1 });
+      }
+      await page.locator('[data-testid="interview-style"]').selectOption('standard');
+      await page.locator('[data-testid="interview-round"]').selectOption('一面');
+
+      const startResp = waitResponse(page, 'POST', '/api/interviews');
+      await page.locator('[data-testid="interview-start"]').click();
+      await waitResponseOk(startResp, '开始模拟面试');
+      await waitVisible(page, '[data-testid="interview-room"]', 15000);
+      await waitForText(page, '[data-testid="interview-question"]', /[\u4e00-\u9fa5]/);
+
+      const answerText = '我在星河示例科技负责智能错题本需求调研，访谈 18 位用户并输出 PRD，推动错题解析接入大模型，人工录入耗时从 3 分钟降到 20 秒，功能使用率提升 42%，并建立每周 12 项指标的数据看板。';
+      for (let i = 1; i <= 2; i += 1) {
+        await page.waitForFunction(() => {
+          const ta = document.querySelector('[data-testid="interview-answer"]');
+          const btn = document.querySelector('[data-testid="interview-submit"]');
+          return Boolean(ta && btn && !btn.disabled);
+        }, null, { timeout: 15000 });
+        await page.locator('[data-testid="interview-answer"]').fill(answerText);
+        const ansResp = waitResponse(page, 'POST', /^\/api\/interviews\/[^/]+\/answer$/);
+        await page.locator('[data-testid="interview-submit"]').click();
+        await waitResponseOk(ansResp, `第 ${i} 题作答`);
+        await page.waitForFunction((expected) => document.querySelectorAll('[data-testid="interview-log-item"]').length >= expected, i, { timeout: 15000 });
+        await page.waitForFunction((expected) => {
+          const items = document.querySelectorAll('[data-testid="interview-log-item"]');
+          if (items.length < expected) return false;
+          const last = items[items.length - 1];
+          return /分/.test(last.textContent || '');
+        }, i, { timeout: 15000 });
+      }
+
+      await waitVisible(page, '[data-testid="interview-finish"]');
+      const finishResp = waitResponse(page, 'POST', /^\/api\/interviews\/[^/]+\/finish$/);
+      await page.locator('[data-testid="interview-finish"]').click();
+      await waitVisible(page, '[data-testid="modal-confirm"]', 10000);
+      await page.locator('[data-testid="modal-confirm"]').click();
+      await waitResponseOk(finishResp, '结束模拟面试');
+      await waitVisible(page, '[data-testid="interview-report"]', 15000);
+      await waitForText(page, '[data-testid="interview-report"]', /综合得分/);
+      const reportText = await page.locator('[data-testid="interview-report"]').innerText();
+      assert.match(reportText, /综合得分/);
+      assert.match(reportText, /\d+/);
+      assert.ok(/已作答\s*2\s*题/.test(reportText), `报告应显示已作答 2 题，实际片段：${reportText.slice(0, 200)}`);
+      assertNoNewErrors(errors, errStart, '模拟面试页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 6. 复盘页 ------------------------------ */
+    await scenario.step('复盘页：粘贴虚构逐字稿 → review-analyze → review-detail 出现', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-review"]').click();
+      await waitVisible(page, '[data-testid="review-view"]');
+      await waitVisible(page, '[data-testid="review-transcript"]');
+      await page.locator('[data-testid="review-transcript"]').fill(LOCAL_TRANSCRIPT);
+      const analyzeResp = waitResponse(page, 'POST', '/api/reviews');
+      await page.locator('[data-testid="review-analyze"]').click();
+      await waitResponseOk(analyzeResp, '复盘分析');
+      await waitVisible(page, '[data-testid="review-detail"]', 20000);
+      await waitForText(page, '[data-testid="review-detail"]', /复盘|点评|提升/);
+      const detailText = await page.locator('[data-testid="review-detail"]').innerText();
+      assert.ok(detailText.trim().length >= 20, '复盘详情内容过短');
+      assertNoNewErrors(errors, errStart, '复盘页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 7. 分析页 ------------------------------ */
+    await scenario.step('分析页：analytics-view 加载、analytics-funnel 有数字、analytics-weekly 有内容', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-analytics"]').click();
+      await waitVisible(page, '[data-testid="analytics-view"]');
+      await waitVisible(page, '[data-testid="analytics-funnel"]', 20000);
+      await waitVisible(page, '[data-testid="analytics-weekly"]', 20000);
+      await waitForText(page, '[data-testid="analytics-funnel"]', /待投递/);
+      const funnelText = await page.locator('[data-testid="analytics-funnel"]').innerText();
+      assert.match(funnelText, /\d/, '漏斗区域应包含数字');
+      const weeklyText = (await page.locator('[data-testid="analytics-weekly"]').innerText()).trim();
+      assert.ok(weeklyText.length >= 10, '周报区域应有内容');
+      const limitation = await countOf(page, '[data-testid="analytics-limitation"]');
+      assert.ok(limitation >= 1, '仅 1 条投递时应显示样本不足提示（analytics-limitation）');
+      assertNoNewErrors(errors, errStart, '分析页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 8. 设置页 ------------------------------ */
+    await scenario.step('设置页：settings-view 显示模拟模式、导出数据按钮存在', async () => {
+      const errStart = errors.length;
+      await page.locator('[data-testid="nav-settings"]').click();
+      await waitVisible(page, '[data-testid="settings-view"]');
+      await waitVisible(page, '[data-testid="settings-mode"]');
+      const modeText = await page.locator('[data-testid="settings-mode"]').innerText();
+      assert.ok(/mock|模拟/.test(modeText), `设置页应显示模拟模式，实际：${modeText.slice(0, 120)}`);
+      await waitVisible(page, '[data-testid="data-export"]');
+      await waitVisible(page, '[data-testid="data-import-file"]');
+      assertNoNewErrors(errors, errStart, '设置页');
+    });
+    if (scenario.failed) return;
+
+    /* ------------------------------ 9. 刷新持久化 + 8 导航 + 375px ------------------------------ */
+    await scenario.step('刷新页面后数据仍在（投递卡片与岗位仍在）', async () => {
+      const errStart = errors.length;
+      await page.reload({ waitUntil: 'load' });
+      await waitVisible(page, '[data-testid="app-shell"]');
+      await waitVisible(page, '[data-testid="settings-view"]', 15000);
+
+      await page.locator('[data-testid="nav-applications"]').click();
+      await waitVisible(page, '[data-testid="applications-view"]');
+      await waitVisible(page, '[data-testid="app-card"]', 15000);
+      const cardText = await page.locator('[data-testid="app-card"]').first().innerText();
+      assert.ok(/示例未来科技|AI 产品经理/.test(cardText), `刷新后投递卡片应仍在，实际：${cardText.slice(0, 160)}`);
+
+      await page.locator('[data-testid="nav-jobs"]').click();
+      await waitVisible(page, '[data-testid="jobs-view"]');
+      await waitVisible(page, '[data-testid="job-item"]', 15000);
+      const jobText = await page.locator('[data-testid="job-list"]').innerText();
+      assert.ok(/示例未来科技/.test(jobText), `刷新后岗位应仍在，实际：${jobText.slice(0, 160)}`);
+      assertNoNewErrors(errors, errStart, '刷新持久化');
+    });
+    if (scenario.failed) return;
+
+    await scenario.step('依次切换 8 个导航无 console error', async () => {
+      const errStart = errors.length;
+      const navTargets = [
+        ['nav-dashboard', '[data-testid="dashboard-view"]'],
+        ['nav-resume', '[data-testid="resume-view"]'],
+        ['nav-jobs', '[data-testid="jobs-view"]'],
+        ['nav-applications', '[data-testid="applications-view"]'],
+        ['nav-interview', '[data-testid="interview-view"]'],
+        ['nav-review', '[data-testid="review-view"]'],
+        ['nav-analytics', '[data-testid="analytics-view"]'],
+        ['nav-settings', '[data-testid="settings-view"]'],
+      ];
+      for (const [nav, view] of navTargets) {
+        await page.locator(`[data-testid="${nav}"]`).click();
+        await waitVisible(page, view, 15000);
+        if (nav === 'nav-analytics') await waitVisible(page, '[data-testid="analytics-funnel"]', 20000);
+        if (nav === 'nav-interview') await waitVisible(page, '[data-testid="interview-setup"]', 15000);
+        if (nav === 'nav-resume') await waitVisible(page, '[data-testid="resume-list"]', 15000);
+        await page.waitForTimeout(120);
+      }
+      assertNoNewErrors(errors, errStart, '8 个导航');
+    });
+    if (scenario.failed) return;
+
+    await scenario.step('375px 宽度首页无明显横向溢出', async () => {
+      const errStart = errors.length;
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.goto(`${baseUrl}/?mobile=1#/dashboard`, { waitUntil: 'load' });
+      await waitVisible(page, '[data-testid="app-shell"]');
+      await waitVisible(page, '[data-testid="dashboard-view"]');
+      await page.waitForTimeout(300);
+      const metrics = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        bodyScrollWidth: document.body.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      reporter.log(`  375px 首页宽度检查：documentElement.scrollWidth=${metrics.scrollWidth}, body.scrollWidth=${metrics.bodyScrollWidth}, innerWidth=${metrics.innerWidth}`);
+      assert.ok(
+        metrics.scrollWidth <= metrics.innerWidth + 2,
+        `375px 首页出现横向溢出：scrollWidth=${metrics.scrollWidth}, innerWidth=${metrics.innerWidth}`
+      );
+      assertNoNewErrors(errors, errStart, '375px 首页');
+    });
+
+    await scenario.step('本地流程全程无 console/page 错误', async () => {
+      assert.deepEqual(errors, [], `存在 console/page 错误：${errors.join(' | ')}`);
+    });
+  } catch (err) {
+    reporter.log(`[本地服务] 未预期异常：${err && err.message ? err.message : err}`);
+    if (!scenario.failed) reporter.fail('[本地服务] 未预期异常', err);
+  } finally {
+    try { if (context) await context.close(); } catch { /* ignore */ }
+    try { if (server) await server.close(); } catch { /* ignore */ }
+  }
+}
+
+async function main() {
+  const reporter = createReporter();
+  console.log('JobFlow 2.0 浏览器 E2E 测试（本地服务器 + GitHub Pages 演示站）\n');
+
+  let browser = null;
+  let browserInfo = '';
+  try {
+    reporter.log('正在启动浏览器…');
+    const launched = await launchBrowser();
+    browser = launched.browser;
+    browserInfo = launched.info;
+    reporter.log(`浏览器：${browserInfo}\n`);
+    await runLocalScenario({ browser, reporter });
+    reporter.log('');
+    await runDemoScenario({ browser, reporter, root: ROOT });
+  } catch (err) {
+    reporter.fail('[E2E 启动/调度]', err);
+  } finally {
+    try { if (browser) await browser.close(); } catch { /* ignore */ }
+  }
+
+  console.log('\n—— 测试总结 ——');
+  console.log(`浏览器：${browserInfo || '未启动'}`);
+  console.log(`通过 ${reporter.passed} 步，失败 ${reporter.failed} 步，跳过 ${reporter.skipped} 步`);
+  if (reporter.failed > 0) {
+    console.log(`失败截图目录：${reporter.shotDir}`);
+    console.log('失败步骤：');
+    for (const r of reporter.results) {
+      if (!r.ok) console.log(`  - ${r.name}: ${r.message}`);
+    }
+  }
+  reporter.cleanupShots();
+  process.exit(reporter.failed > 0 ? 1 : 0);
+}
+
+main().catch((err) => {
+  console.error('E2E 运行器异常：', err);
+  process.exit(1);
+});

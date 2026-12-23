@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JobFlow 2.0 岗位采集助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo" aria-hidden="true">🍑</span>
+      <div>
+        <h1>JobFlow 岗位采集助手</h1>
+        <p>手动读取当前岗位 → 确认 → 保存到本机工作台</p>
+      </div>
+    </div>
+    <span class="version">v2.0.0</span>
+  </header>
+
+  <main>
+    <section class="card" aria-labelledby="section-read">
+      <div class="section-heading">
+        <h2 id="section-read">01 · 读取当前岗位</h2>
+        <button id="readJobBtn" type="button" class="primary">读取当前岗位</button>
+      </div>
+      <p id="readStatus" class="hint" role="status" aria-live="polite">在招聘网站打开岗位详情页后，点击「读取当前岗位」：只读取当前页可见的标题、公司、地点、薪资与 JD 摘要，不会自动发送任何消息或投递。</p>
+
+      <div id="previewPanel" class="preview" hidden>
+        <div class="preview-head">
+          <strong>信息预览（可编辑）</strong>
+          <span id="jdCount" class="counter">0 字</span>
+        </div>
+        <div id="warnings" class="warnings" role="alert" hidden></div>
+        <div class="grid-2">
+          <label for="fieldTitle">岗位名称</label>
+          <label for="fieldCompany">公司名称</label>
+          <input id="fieldTitle" type="text" placeholder="如：AI 产品经理" autocomplete="off">
+          <input id="fieldCompany" type="text" placeholder="如：示例科技有限公司" autocomplete="off">
+          <label for="fieldLocation">工作地点</label>
+          <label for="fieldSalary">薪资</label>
+          <input id="fieldLocation" type="text" placeholder="如：杭州" autocomplete="off">
+          <input id="fieldSalary" type="text" placeholder="如：20k-30k" autocomplete="off">
+        </div>
+        <label for="fieldUrl">岗位链接</label>
+        <input id="fieldUrl" type="url" placeholder="https://example.com/jobs/123" autocomplete="off">
+        <label for="fieldJd">岗位描述 / JD</label>
+        <textarea id="fieldJd" rows="8" placeholder="点击「读取当前岗位」后，这里会显示岗位描述，可手动补充或删改。"></textarea>
+
+        <div class="actions">
+          <button id="saveJobBtn" type="button" class="primary" disabled>保存到 JobFlow</button>
+          <button id="clearJobBtn" type="button" class="ghost">清空</button>
+        </div>
+        <p id="saveStatus" class="hint" role="status" aria-live="polite"></p>
+        <div id="savedResult" class="saved-result" hidden>
+          <p id="savedText" class="saved-text"></p>
+          <div class="actions">
+            <button id="openSavedJobBtn" type="button" class="secondary">在工作台查看该岗位</button>
+            <button id="openJobsBtn" type="button" class="ghost">打开岗位中心</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" aria-labelledby="section-overview">
+      <div class="section-heading">
+        <h2 id="section-overview">02 · 本机投递概况</h2>
+        <button id="refreshOverviewBtn" type="button" class="icon-btn" aria-label="刷新本机投递概况" title="刷新本机投递概况">刷新</button>
+      </div>
+      <p id="overviewStatus" class="hint" role="status" aria-live="polite">正在读取本机工作台数据…</p>
+      <div id="overviewStats" class="stats" hidden>
+        <div class="stat"><strong id="statJobs">0</strong><span>岗位</span></div>
+        <div class="stat"><strong id="statApps">0</strong><span>投递</span></div>
+        <div class="stat"><strong id="statInterviews">0</strong><span>面试中</span></div>
+        <div class="stat"><strong id="statOffers">0</strong><span>Offer</span></div>
+      </div>
+      <ul id="overviewList" class="app-list" hidden></ul>
+    </section>
+
+    <section class="card" aria-labelledby="section-links">
+      <div class="section-heading">
+        <h2 id="section-links">03 · 快捷打开工作台</h2>
+      </div>
+      <div class="quick-links">
+        <button type="button" class="secondary" data-open-hash="#/jobs">岗位中心</button>
+        <button type="button" class="secondary" data-open-hash="#/applications">投递看板</button>
+        <button type="button" class="ghost" data-open-hash="#/dashboard">首页</button>
+      </div>
+      <p class="hint">工作台地址：<code>http://127.0.0.1:4173/</code>（需先在本机运行 <code>npm start</code>）。</p>
+    </section>
+
+    <footer>
+      隐私说明：扩展只在您点击按钮时读取当前页可见岗位内容，不读取聊天记录或浏览历史，不接触 API Key；保存前可编辑确认，不会自动发送消息、简历或投递。数据仅写入本机 JobFlow 服务（127.0.0.1:4173）。
+    </footer>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

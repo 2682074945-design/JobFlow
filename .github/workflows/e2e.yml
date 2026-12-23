@@ -1,0 +1,47 @@
+# 可选：浏览器端到端测试（本地服务器流程 + GitHub Pages 演示站流程）。
+# 使用 GitHub 托管 runner 预装的 Google Chrome + playwright-core，无需额外下载浏览器。
+name: E2E (Chrome)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: Browser E2E with local Chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Build demo site
+        run: npm run build:demo
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+        env:
+          # 测试脚本会优先使用系统 Chrome（无头模式），不会调用任何真实模型 API
+          JOBFLOW_E2E_HEADLESS: '1'

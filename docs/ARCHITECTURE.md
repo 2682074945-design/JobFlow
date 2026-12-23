@@ -1,0 +1,212 @@
+# JobFlow 2.0 架构说明
+
+JobFlow 2.0 采用 **Web First + 本地优先** 架构：前端零构建（原生 ES Modules + 原生 CSS），后端是只监听 `127.0.0.1` 的轻量 Node.js 服务，数据以 JSON 文件保存在本机；同一份前端代码既可作为本地工作台连接后端，也可在 GitHub Pages 上用浏览器内模拟后端运行静态演示站。
+
+---
+
+## 1. 目录结构
+
+```text
+jobflow-2.0/
+├── server/                      # 本机 Node 服务（无框架，基于 node:http）
+│   ├── index.mjs                # createApp({dataDir, env, fetchImpl})、静态文件与直接启动入口
+│   ├── http-utils.mjs           # 迷你路由器、JSON 读写、统一错误响应、请求体 10MB 限制
+│   ├── store.mjs                # 分区 JSON 存储（原子写入）、settings 读写、导出/导入
+│   ├── ai.mjs                   # 基于 store 创建 AI 客户端（live / mock）
+│   ├── parsers.mjs              # txt / md / docx（mammoth）/ pdf（pdfjs-dist）文本提取
+│   └── routes/                  # 路由模块，统一 export function register(router, ctx)
+│       ├── index.mjs            # 汇总注册全部路由
+│       ├── settings.mjs         # GET/PUT /api/settings、连接测试
+│       ├── profile.mjs          # PUT /api/profile
+│       ├── resumes.mjs          # 简历导入、结构化、优化、CRUD
+│       ├── data.mjs             # 导出/导入备份
+│       ├── jobs.mjs             # 岗位解析、CRUD、匹配分析、定制简历、话术
+│       ├── applications.mjs     # 投递 CRUD、阶段推进、快照锁定、面试轮次
+│       ├── analytics.mjs        # 求职统计与周报
+│       ├── interviews.mjs       # 模拟面试会话、作答、反问、结束、复练
+│       └── reviews.mjs          # 真实面试复盘
+├── packages/                    # 纯 JS 领域模块（前后端均可复用/单测）
+│   ├── shared/model.mjs         # schemaVersion=2、STAGES、createId、normalizeProfile、validateImportData
+│   ├── ai/
+│   │   ├── client.mjs           # OpenAI 兼容 chat/completions 客户端 + mock 分发 + JSON 宽松解析
+│   │   └── mock/                # 确定性中文模拟实现
+│   │       ├── index.mjs        # mockRespond(task, payload)
+│   │       ├── resume.mjs       # resume.structure / optimize / tailor
+│   │       ├── jobs.mjs         # job.parse / analyze / greeting、analytics.weekly
+│   │       └── interview.mjs    # interview.start / evaluate / next / reverse / report、review.extract / analyze
+│   ├── resume/                  # 简历规则、事实约束校验、优化/定制兜底
+│   ├── jobs/                    # JD 解析、匹配分析、定制简历、话术
+│   ├── interview/               # 面试引擎（出题、评估、报告聚合、复练）
+│   ├── knowledge/               # 面试题库与知识点
+│   └── analytics/               # 漏斗 ever/current、方向/简历版本/面试统计、周报
+├── web/                         # 零构建前端（原生 ES Modules）
+│   ├── index.html               # 外壳，相对路径加载 CSS 与 app.js
+│   ├── app.js                   # hash 路由、侧栏、模式横幅、视图挂载
+│   ├── styles.css               # 暖桃色系变量、布局、通用组件与打印样式
+│   ├── lib/
+│   │   ├── dom.js               # $、$$、escapeHtml、el、日期格式化
+│   │   ├── ui.js                # toast、modal、confirmDialog、icons（内联 SVG）、spinner
+│   │   ├── store.js             # 全局状态、api()、refresh()、navigate()、演示模式检测
+│   │   └── mock-backend.js      # 演示模式浏览器内模拟后端（localStorage 持久化）
+│   └── views/                   # 8 个视图 + 对应 CSS
+│       ├── dashboard.js
+│       ├── resume.js
+│       ├── jobs.js / jobs.css
+│       ├── applications.js / applications.css
+│       ├── interview.js / interview.css
+│       ├── review.js / review.css
+│       ├── analytics.js / analytics.css
+│       └── settings.js
+├── examples/demo-data.json      # 纯虚构演示数据集（演示站与本地示例使用）
+├── docs/                        # 文档 + 由 build:demo 生成的演示静态站（不手改构建产物）
+├── apps/extension/              # 可选的 Chrome MV3 岗位采集扩展（零构建）
+├── scripts/
+│   ├── start.mjs                # 启动脚本（依赖检查、启动服务、自动开浏览器）
+│   ├── build-demo.mjs           # 构建 docs/ 静态演示站
+│   ├── release-check.mjs        # 发布前敏感信息与必需产物检查
+│   └── clean-install-test.mjs   # 干净安装冒烟测试
+├── tests/
+│   ├── unit/                    # 单元测试（node:test）
+│   ├── api/                     # HTTP API 测试（临时数据目录 + mock AI）
+│   └── e2e/                     # 浏览器端到端测试（playwright-core + 本机 Chrome）
+├── .github/workflows/           # ci.yml、pages.yml、e2e.yml
+├── package.json / package-lock.json
+└── README.md / LICENSE / .env.example / Dockerfile / docker-compose.yml
+```
+
+---
+
+## 2. 数据模型（schemaVersion: 2）
+
+所有数据保存在 `data/`（可用 `JOBFLOW_DATA_DIR` 覆盖）下的独立 JSON 文件：`profile.json`、`resumes.json`、`jobs.json`、`applications.json`、`interviews.json`、`reviews.json`、`settings.json`。写入采用「临时文件 + rename」原子替换；`settings.json` 权限为 `0600`。ID 由 `createId(prefix)` 生成，时间为 ISO 字符串。
+
+| 实体 | 关键字段 | 说明 |
+|---|---|---|
+| **Profile** | `basic{name,title,email,phone,location,summary}`、`skills[]`、`items[]` | 经历条目 `type` 为 `education / experience / project`，含 `title, org, role, start, end, bullets[], tags[]` |
+| **Resume** | `id, name, kind(master/tailored/optimized), jobId, content(Profile), changes[], note, createdAt, updatedAt` | `changes` 记录优化/定制前后的修改与原因；`tailored` 绑定岗位，`optimized` 为保守/策略优化版 |
+| **Job** | `id, title, company, location, salary, jdText, url, source, priority, parsed{keywords,responsibilities,requirements,skills}, analysis, tailoredResumeId, greeting, createdAt, updatedAt` | `analysis` 为 `{score,matched,gaps,suggestions,summary,updatedAt}`；`greeting` 为 `{text,tips,updatedAt}` |
+| **Application** | `id, jobId, stage, resumeId, resumeSnapshot, notes, events[], interviews[], createdAt, updatedAt` | `stage ∈ todo/contacted/resume_sent/interviewing/offer/rejected`；进入 `resume_sent` 时锁定 `resumeSnapshot`（简历内容深拷贝，不可变）；`events` 记录 `created/stage/interview/note` |
+| **Interview** | `id, jobId, resumeId, resumeSnapshot, title, style, round, durationMin, status, questions[], currentIndex, startedAt, endedAt, report, source` | 题目含 `answer/askedAt/answeredAt/evaluation`；`evaluation` 为 `{score, dimensions{content,structure,evidence,depth,clarity}, feedback, strengths, improvements, improvedAnswer, quotedPhrase}`；`report` 为总分、五维平均、优劣势与复练建议 |
+| **Review** | `id, title, company, role, at, transcript, extracted[], analysis, createdAt` | `extracted` 为 `{question, answer, topic}`；`analysis` 含 `overallScore/dimensions/items/summary/strengths/weaknesses/suggestions` |
+| **Settings** | 磁盘 `{provider, apiKey, baseUrl, textModel, visionModel, audioModel}` | 对外只返回 `publicSettings`：`provider, baseUrl, textModel, visionModel, audioModel, hasKey, mode('live'|'mock'), apiKeyMask`，绝不返回 Key 明文 |
+
+### 关键业务规则
+
+- **投递快照**：`POST /api/applications/:id/stage` 推进到 `resume_sent` 时读取当时的简历并深拷贝为 `resumeSnapshot`；之后修改原简历不影响快照。若没有可用 `resumeId`，返回 400 `RESUME_REQUIRED`。重复提交同一 stage 幂等。
+- **面试轮次**：`POST /api/applications/:id/interviews` 在当前阶段为 `todo/contacted/resume_sent` 时自动推进到 `interviewing` 并记录 stage 事件。
+- **漏斗口径**：`ever` 按「曾到达该阶段」去重（`offer` 视为到达过 `interviewing`；`rejected` 只统计当前为 rejected）；`current` 只按当前阶段分桶。
+- **模拟面试出题依据优先级**：该岗位投递记录的 `resumeSnapshot` → 请求指定的 `resumeId` 当时内容（创建时快照） → 当前 `profile`。不会用修改后的其他版本替代快照。
+- **评分规则**：每次 `POST /api/interviews/:id/answer` 评估当前题并可选追问/生成下一题；未作答题目不计分；`finish` 只聚合已作答题；一题未答返回 400 `NO_ANSWERS`；`retry` 复用配置并以 `report.nextPractice[0]` 或最低分题开场。
+
+---
+
+## 3. AI 层与 mock
+
+- 入口：`server/ai.mjs` → `packages/ai/client.mjs` 的 `createAI({ store, env, fetchImpl })`，返回 `{ getStatus(), chat({ task, payload, system, user, json }), testConnection() }`。
+- **live 模式**（存在 API Key）：`POST ${baseUrl}/chat/completions`，`Authorization: Bearer <apiKey>`，`model: textModel`，解析模型返回中的 JSON（容忍 ```json 围栏与前后杂文字）；HTTP 错误、超时、解析失败抛出 `AIError { code, message, status }`，错误信息不会泄露 Key。
+- **mock 模式**（无 Key）：调用 `packages/ai/mock/index.mjs` 的 `mockRespond(task, payload)`，忽略 system/user，返回确定性中文结果（同输入同输出、与输入相关、含具体数字与引用原话），相关响应/实体带 `source: 'mock'` 标记。
+- 支持的 AI 任务：
+
+| task | payload | result |
+|---|---|---|
+| `resume.structure` | `{ text }` | `{ profile }` |
+| `resume.optimize` | `{ profile, mode, job? }` | `{ name, content, changes[] }` |
+| `resume.tailor` | `{ profile, job, mode }` | `{ name, content, changes[] }` |
+| `job.parse` | `{ text }` | `{ fields{title,company,location,salary,keywords,responsibilities,requirements,skills} }` |
+| `job.analyze` | `{ job, profile }` | `{ analysis }` |
+| `job.greeting` | `{ job, profile }` | `{ text, tips }` |
+| `analytics.weekly` | `{ stats }` | `{ summary, suggestions }` |
+| `interview.start` | `{ job, resume, style, round, durationMin, count, knowledge }` | `{ questions[{text,kind}] }` |
+| `interview.evaluate` | `{ job, resume, style, question, answer, history }` | `{ evaluation, followUp }` |
+| `interview.next` | `{ job, resume, style, question, answer, history, askedCount, planned }` | `{ question }` |
+| `interview.reverse` | `{ job, question, history }` | `{ answer }` |
+| `interview.report` | `{ job, resume, style, questions }` | `{ report }` |
+| `review.extract` | `{ transcript }` | `{ items[{question,answer,topic}] }` |
+| `review.analyze` | `{ items, job? }` | `{ analysis }` |
+
+mock 实现按领域拆分在 `packages/ai/mock/resume.mjs`、`jobs.mjs`、`interview.mjs` 中，由 `index.mjs` 合并导出 `handlers`。自动化测试全程 mock，不访问真实付费接口。
+
+---
+
+## 4. HTTP API 列表
+
+服务仅监听 `127.0.0.1:${PORT || 4173}`，请求与响应为 `application/json; charset=utf-8`，请求体上限 10MB，错误统一为非 2xx + `{ error: { code, message } }`；成功响应顶层直接给出资源字段。未知 `/api/*` 返回 404 JSON，非 API 未知路由回退 `web/index.html`，静态资源禁止路径穿越。
+
+| 方法与路径 | 请求体 | 成功响应 |
+|---|---|---|
+| `GET /api/health` | — | `{ ok:true, version, ai }` |
+| `GET /api/state` | — | `{ profile, resumes, jobs, applications, interviews, reviews, settings, ai }` |
+| `GET /api/settings` | — | `publicSettings` |
+| `PUT /api/settings` | `{ apiKey?, clearKey?, provider?, baseUrl?, textModel?, visionModel?, audioModel? }` | `publicSettings` |
+| `POST /api/settings/test` | `{}` | `{ ok:true, text:{ok,message}, vision:{ok,message}, audio:{ok,message} }` |
+| `PUT /api/profile` | `{ profile }` | `{ profile }` |
+| `POST /api/resumes/import` | `{ filename, text?, base64? }` | `{ filename, text, chars }` |
+| `POST /api/resumes/structure` | `{ text }` | `{ profile }` |
+| `POST /api/resumes/optimize` | `{ profile, mode, jobId? }` | `{ name, content, changes }` |
+| `GET /api/resumes` | — | `{ resumes }` |
+| `POST /api/resumes` | `{ name, kind, content, jobId?, note? }` | `{ resume }` |
+| `PUT /api/resumes/:id` | `{ name?, content?, note? }` | `{ resume }` |
+| `DELETE /api/resumes/:id` | — | `{ ok:true }` |
+| `POST /api/jobs/parse` | `{ text }` | `{ fields }` |
+| `GET /api/jobs` | — | `{ jobs }` |
+| `POST /api/jobs` | `{ jdText, title?, company?, location?, salary?, url?, source? }` | `{ job }` |
+| `PUT /api/jobs/:id` | `{ title?, company?, location?, salary?, jdText?, url?, priority?, notes? }` | `{ job }` |
+| `DELETE /api/jobs/:id` | — | `{ ok:true }` |
+| `POST /api/jobs/:id/analyze` | `{ resumeId? }` | `{ analysis }` |
+| `POST /api/jobs/:id/tailor` | `{ mode?, resumeId? }` | `{ resume }` |
+| `POST /api/jobs/:id/greeting` | `{ resumeId? }` | `{ greeting, job }` |
+| `GET /api/applications` | — | `{ applications }` |
+| `POST /api/applications` | `{ jobId, stage?, resumeId?, notes? }` | `{ application }` |
+| `PUT /api/applications/:id` | `{ notes? }` | `{ application }` |
+| `POST /api/applications/:id/stage` | `{ stage, resumeId?, note?, at? }` | `{ application }` |
+| `POST /api/applications/:id/interviews` | `{ round, at, note? }` | `{ application }` |
+| `DELETE /api/applications/:id` | — | `{ ok:true }` |
+| `GET /api/analytics` | — | `{ funnel, totals, directions, resumeVersions, greetings, interview, weekly, sample }` |
+| `GET /api/interviews` | — | `{ interviews }` |
+| `POST /api/interviews` | `{ jobId?, resumeId?, style?, round?, durationMin? }` | `{ interview }` |
+| `GET /api/interviews/:id` | — | `{ interview }` |
+| `POST /api/interviews/:id/answer` | `{ answer, questionId? }` | `{ interview, evaluation, nextQuestion }` |
+| `POST /api/interviews/:id/reverse` | `{ question }` | `{ answer }` |
+| `POST /api/interviews/:id/finish` | `{}` | `{ interview }` |
+| `POST /api/interviews/:id/retry` | `{}` | `{ interview }` |
+| `DELETE /api/interviews/:id` | — | `{ ok:true }` |
+| `GET /api/reviews` | — | `{ reviews }` |
+| `POST /api/reviews` | `{ transcript, title?, company?, role?, at? }` | `{ review }` |
+| `GET /api/reviews/:id` | — | `{ review }` |
+| `DELETE /api/reviews/:id` | — | `{ ok:true }` |
+| `GET /api/data/export` | — | `{ schemaVersion, exportedAt, profile, resumes, jobs, applications, interviews, reviews }` |
+| `POST /api/data/import` | `{ data }` | `{ ok:true, backup, counts }` |
+
+`GET /api/analytics` 中 `weekly.limited` 在投递数 < 3 时为 `true` 并提示样本不足；`directions` 按岗位 `parsed.skills[0] || parsed.keywords[0] || '其他'` 分组。
+
+---
+
+## 5. 前端结构
+
+- **入口**：`web/index.html` 用相对路径加载 `styles.css`、各视图 CSS 与 `app.js`（`type="module"`）；`docs/index.html` 由 `build-demo.mjs` 复制并注入 `<script src="./demo-flag.js"></script>`，因此兼容 GitHub Pages 子路径。
+- **路由**：`web/app.js` 使用 hash 路由：`#/dashboard | #/resume | #/jobs | #/applications | #/interview | #/review | #/analytics | #/settings`，支持 `?id=` 作为 `ctx.params`；默认 `#/dashboard`。左侧固定导航 8 项（移动端抽屉），顶部根据模式显示 `ai-mode-banner`。
+- **视图契约**：每个视图 `export default { id, title, icon, async mount(container, ctx), unmount?() }`；`ctx` 提供 `api(method, path, body)`、`getState()`、`refresh()`、`navigate(hash)`、`toast`、`modal`、`confirm`、`params`、`isDemo`、`icons`。
+- **状态层**：`web/lib/store.js` 负责 `init()/refresh()`、演示模式检测（`window.__JOBFLOW_DEMO__ === true`）。本地模式请求相对路径 `api/...`；演示模式把请求交给 `web/lib/mock-backend.js`，在浏览器内完整模拟所有端点并持久化到 `localStorage['jobflow-demo-v2']`，不发起任何网络请求。
+- **UI 与可访问性**：`web/lib/ui.js` 提供 `toast/modal/confirmDialog/icons/spinner`；图标全部为内联 SVG；表单使用 `<label>` 与 `aria-label`；关键控件带 `data-testid` 供 E2E 定位；`@media print` 只输出简历预览/报告区域。
+- **样式**：`styles.css` 在 `:root` 定义暖桃色系变量与通用 class（`.card`、`.btn`、`.badge`、`.input`、`.grid` 等），各视图 CSS 补充领域样式；无 CDN、无外链字体。
+
+---
+
+## 6. 浏览器扩展（可选）
+
+`apps/extension/` 是零构建的 Manifest V3 扩展，与主站完全解耦：
+
+- **权限**：`activeTab`、`scripting`、`storage`；`host_permissions` 仅 `http://127.0.0.1:4173/*` 与 `https://www.zhipin.com/*`。
+- **文件**：`manifest.json`（v2.0.0，中文名称/描述）、`popup.html`、`popup.css`、`popup.js`、`extract-job.js`。
+- **流程**：用户点击「读取当前岗位」→ `chrome.scripting.executeScript({ files: ['extract-job.js'] })` 读取当前标签页可见的标题/公司/地点/薪资/JD（BOSS 详情页与搜索页选择器 + JSON-LD/通用选择器兜底）→ 预览可编辑 → 用户点击「保存到 JobFlow」→ `POST http://127.0.0.1:4173/api/jobs`（`source: 'extension'`）→ 成功提示与跳转 `#/jobs`；失败提示可重试。
+- **概况与入口**：`GET /api/state` 显示本机岗位/投递/面试/Offer 统计与最近投递；快捷打开 `#/jobs`、`#/applications`、`#/dashboard`。
+- **边界**：不接触 API Key，不读取聊天/历史/整页源码，不自动发送消息或投递；未安装扩展不影响网页任何功能。
+
+---
+
+## 7. 部署与演示构建
+
+- `npm run build:demo`：清理 `docs/` 中旧演示产物（保留 `*.md` 与 `.nojekyll`），复制 `web/**`、`examples/demo-data.json`，写入 `docs/demo-flag.js` 并注入 `docs/index.html`，生成 `docs/.nojekyll`。`docs/` 可直接作为 GitHub Pages 站点（Source: `main` / `docs`）。
+- `npm run check`：扫描发布文件，检查密钥样式、本机绝对路径、疑似真实手机号、必需文件、`docs/index.html` 相对路径与外链。
+- `npm run test:clean-install`：把仓库复制到系统临时目录，执行干净 `npm install` 并启动服务做接口冒烟，验证陌生用户可一键跑通。
+- `npm run test:e2e`：`tests/e2e/run.mjs` 启动临时数据目录的本地服务并用本机 Chrome 无头模式走通核心流程；随后 `tests/e2e/demo.mjs` 用 Node 静态服务器托管 `docs/`，验证演示站零外部请求、主要页面与交互及 hash 深链。

@@ -1,0 +1,27 @@
+{
+  "name": "jobflow",
+  "version": "2.0.0",
+  "description": "JobFlow 2.0 — 本地优先、自带 API Key 的 AI 求职全流程工作台（Web First）",
+  "type": "module",
+  "private": false,
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "node scripts/start.mjs --no-open",
+    "test": "node --test tests/unit/*.test.mjs tests/api/*.test.mjs",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "build:demo": "node scripts/build-demo.mjs",
+    "check": "node scripts/release-check.mjs",
+    "test:clean-install": "node scripts/clean-install-test.mjs"
+  },
+  "dependencies": {
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^4.10.38"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

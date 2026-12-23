@@ -1,0 +1,47 @@
+# 可选：使用 GitHub Actions 部署 docs/ 到 GitHub Pages。
+# 注意：启用本工作流前，请先在仓库 Settings → Pages → Build and deployment → Source 选择「GitHub Actions」。
+# 最简方式仍是在 Settings → Pages 选择「Deploy from a branch」→ main / docs，无需运行本工作流。
+#
+# 如需 push main 自动部署，取消下面 push 触发器的注释即可。
+name: Deploy Pages
+
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [main]
+  #   paths:
+  #     - 'docs/**'
+  #     - '.github/workflows/pages.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy static demo (docs/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload docs/ artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
