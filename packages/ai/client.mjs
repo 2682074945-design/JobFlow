@@ -173,7 +173,6 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
         }
         reject(new AIError('AI_TIMEOUT', `AI 请求超时（${Math.max(1, Math.round(timeout / 1000))} 秒），请检查网络或稍后重试`, 504))
       }, timeout)
-      if (timer && typeof timer.unref === 'function') timer.unref()
     })
 
     let response
