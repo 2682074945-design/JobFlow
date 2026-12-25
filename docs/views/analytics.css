@@ -400,6 +400,17 @@
 }
 
 /* ---------- 模拟面试能力 ---------- */
+.an-practice-note {
+  margin: 0 0 10px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--c-info-weak);
+  color: var(--c-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .an-interview-empty {
   display: flex;
   flex-direction: column;

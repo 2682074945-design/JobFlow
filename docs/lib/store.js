@@ -1,14 +1,21 @@
 // JobFlow — 全局状态与 API 客户端（支持本地后端 + 演示模式模拟后端）
 import { createMockBackend } from './mock-backend.js';
 import { toast, modal, confirmDialog, icons } from './ui.js';
-import { normalizeLayout, normalizePhoto } from './resume-layout.js';
+import { normalizeLayout, normalizePhoto, normalizeCustomFields, normalizeCustomSections, normalizeSkillLines, normalizeSectionOrder, normalizeSectionTitles, DEFAULT_SECTION_ORDER, DEFAULT_SECTION_TITLES } from './resume-layout.js';
+import { normalizeLinks } from './resume-schema.js';
 
 function emptyProfile() {
   return {
     basic: { name: '', title: '', email: '', phone: '', location: '', summary: '', photo: '' },
     skills: [],
+    skillLines: [],
     items: [],
     layout: normalizeLayout(),
+    customFields: [],
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
+    sectionTitles: { ...DEFAULT_SECTION_TITLES },
+    customSections: [],
+    links: [],
   };
 }
 
@@ -33,6 +40,12 @@ function normalizeState(data) {
       skills: Array.isArray(profile.skills) ? profile.skills.slice() : [],
       items: Array.isArray(profile.items) ? profile.items.slice() : [],
       layout: normalizeLayout(profile.layout),
+      customFields: normalizeCustomFields(profile.customFields),
+      skillLines: normalizeSkillLines(profile.skillLines),
+      customSections: normalizeCustomSections(profile.customSections),
+      sectionOrder: normalizeSectionOrder(profile.sectionOrder, normalizeCustomSections(profile.customSections)),
+      sectionTitles: normalizeSectionTitles(profile.sectionTitles),
+      links: normalizeLinks(profile.links),
     },
     resumes: Array.isArray(src.resumes) ? src.resumes : [],
     jobs: Array.isArray(src.jobs) ? src.jobs : [],
@@ -98,7 +111,7 @@ export function createStore() {
 
     get ctx() {
       return {
-        api: (method, path, body) => store.api(method, path, body),
+        api: (method, path, body, opts) => store.api(method, path, body, opts),
         getState: () => store.state,
         refresh: async () => { await store.refresh(); },
         navigate: (hash) => store.navigate(hash),
@@ -126,7 +139,7 @@ export function createStore() {
       return state;
     },
 
-    async api(method, path, body) {
+    async api(method, path, body, opts = {}) {
       const m = String(method || 'GET').toUpperCase();
       const p = normalizePath(path);
       if (demo) {
@@ -134,6 +147,7 @@ export function createStore() {
         return mock.api(m, p, body);
       }
       const options = { method: m, headers: { Accept: 'application/json' } };
+      if (opts && opts.signal) options.signal = opts.signal;
       if (body !== undefined && body !== null && m !== 'GET' && m !== 'HEAD') {
         options.headers['Content-Type'] = 'application/json';
         options.body = JSON.stringify(body);
@@ -143,6 +157,7 @@ export function createStore() {
         // 使用相对路径 'api/...'，兼容本地根路径与 GitHub Pages 子路径
         res = await fetch(`api${p}`, options);
       } catch (cause) {
+        if (cause && (cause.name === 'AbortError' || cause.code === 'ABORT_ERR')) throw cause;
         const err = new Error('无法连接到 JobFlow 本地服务，请确认服务已启动后重试');
         err.code = 'NETWORK_ERROR';
         err.cause = cause;
@@ -158,6 +173,8 @@ export function createStore() {
         const err = new Error(message);
         err.code = (data && data.error && data.error.code) || `HTTP_${res.status}`;
         err.status = res.status;
+        if (data && data.error && data.error.details !== undefined) err.details = data.error.details;
+        if (data && data.error) err.error = data.error;
         throw err;
       }
       if (data === null && text) return text;

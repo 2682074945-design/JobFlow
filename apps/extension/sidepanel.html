@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>JobFlow 岗位助手</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header class="sp-topbar">
+    <div class="brand">
+      <span class="brand-logo" aria-hidden="true">🍑</span>
+      <div class="brand-text">
+        <h1>JobFlow 岗位助手</h1>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="connection-chip" type="button" class="conn-chip" data-state="connecting" data-testid="connection-chip" title="查看连接与 API 设置">连接中…</button>
+    </div>
+  </header>
+
+  <main class="sp-main">
+    <div id="job-context-warning" class="context-warning" data-testid="job-context-warning" role="alert" hidden>
+      <span id="job-context-warning-text"></span>
+      <button id="context-reread-btn" type="button" class="btn secondary small" data-testid="context-reread">重新读取当前岗位</button>
+    </div>
+
+    <div id="job-context-bar" class="job-context-bar" data-testid="job-context-bar" hidden>
+      <div class="job-context-items">
+        <span class="job-context-item">
+          <span class="job-context-label">岗位</span>
+          <strong id="context-job-name" data-testid="context-job-name">尚未读取</strong>
+        </span>
+        <span class="job-context-sep" aria-hidden="true">·</span>
+        <span class="job-context-item">
+          <span class="job-context-label">简历</span>
+          <strong id="context-resume-name" data-testid="context-resume-name">—</strong>
+          <button id="context-switch-resume" type="button" class="link-btn" data-testid="context-switch-resume">更换</button>
+        </span>
+      </div>
+      <button id="context-bar-reread" type="button" class="link-btn job-context-reread" data-testid="context-bar-reread" hidden>页面已变，重新读取</button>
+    </div>
+
+    <section class="card" id="section-job" data-testid="job-section" aria-labelledby="job-title-heading">
+      <div class="section-head">
+        <h2 id="job-title-heading"><span class="step">01</span> 岗位信息</h2>
+        <button id="read-job-btn" type="button" class="btn primary" data-testid="read-job-btn">读取当前岗位</button>
+      </div>
+      <p id="read-status" class="hint" role="status" aria-live="polite">打开 BOSS 岗位详情页后点击「读取当前岗位」。</p>
+
+      <div id="job-form" class="job-form" hidden>
+        <div id="warnings" class="warn-box" role="alert" hidden></div>
+        <div class="grid-2">
+          <div class="field">
+            <label for="job-title-input">岗位名称</label>
+            <input id="job-title-input" type="text" data-testid="job-title-input" placeholder="如：AI 产品经理" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="job-company-input">公司名称</label>
+            <input id="job-company-input" type="text" data-testid="job-company-input" placeholder="如：示例科技有限公司" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="job-location-input">工作地点</label>
+            <input id="job-location-input" type="text" data-testid="job-location-input" placeholder="如：杭州" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="job-salary-input">薪资</label>
+            <input id="job-salary-input" type="text" data-testid="job-salary-input" placeholder="如：20k-30k" autocomplete="off">
+          </div>
+        </div>
+
+        <div class="field-block">
+          <div class="field-head">
+            <label class="label" for="job-jd-input">岗位描述 / JD</label>
+            <span class="field-tools">
+              <span id="jd-count" class="counter">0 字</span>
+              <button id="jd-expand-btn" type="button" class="link-btn" data-testid="jd-expand" aria-expanded="false" hidden>展开全文</button>
+            </span>
+          </div>
+          <textarea id="job-jd-input" class="textarea jd-text collapsed" data-testid="job-jd-input" rows="2" placeholder="读取后显示岗位描述，可在此核对修改"></textarea>
+        </div>
+
+        <div class="field-block">
+          <div class="field-head">
+            <label class="label" for="job-requirements-input">任职要求</label>
+            <span class="field-tools">
+              <button id="req-expand-btn" type="button" class="link-btn" data-testid="req-expand" aria-expanded="false" hidden>展开全文</button>
+            </span>
+          </div>
+          <textarea id="job-requirements-input" class="textarea req-text collapsed" data-testid="job-requirements-input" rows="1" placeholder="识别到的任职要求会显示在这里，缺失时请手动补充"></textarea>
+        </div>
+
+        <p id="job-quality-hint" class="quality-hint" data-testid="job-quality-hint" role="status" aria-live="polite" hidden></p>
+        <div class="sync-row">
+          <span id="sync-status" class="hint sync-status" data-testid="sync-status" role="status" aria-live="polite"></span>
+          <button id="sync-now-btn" type="button" class="btn tiny ghost" data-testid="sync-now" hidden>立即同步</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="section-greeting" data-testid="greeting-section" aria-labelledby="greeting-title-heading">
+      <div class="section-head">
+        <h2 id="greeting-title-heading"><span class="step">02</span> 生成打招呼语</h2>
+      </div>
+
+      <div id="greeting-template-bar" class="template-bar" data-testid="greeting-template-bar" hidden>
+        <div class="template-select-row">
+          <label class="label" for="template-select">话术模板</label>
+          <select id="template-select" class="select" data-testid="template-select" aria-label="选择话术模板"></select>
+        </div>
+        <p id="greeting-bound-resume" class="hint tiny bound-resume" data-testid="greeting-bound-resume"></p>
+        <div class="template-quick-actions">
+          <button id="save-default-template-btn" type="button" class="btn ghost tiny" data-testid="save-default-template">保存为默认</button>
+          <button id="restore-default-template-btn" type="button" class="btn ghost tiny" data-testid="restore-default-template">恢复默认</button>
+        </div>
+        <details id="template-manage" class="template-manage" data-testid="template-manage">
+          <summary>模板识别与另存</summary>
+          <div class="template-manage-body">
+            <label class="label" for="reference-text-input">粘贴参考话术（识别固定/动态部分；预览确认前不保存）</label>
+            <textarea id="reference-text-input" class="textarea reference-input" data-testid="reference-text-input" rows="3" maxlength="4000" placeholder="粘贴常用打招呼话术，例如：您好，我是{{姓名}}，看到{{公司}}在招聘{{岗位}}…"></textarea>
+            <div class="row wrap gap6">
+              <button id="parse-template-btn" type="button" class="btn secondary small" data-testid="parse-template">识别固定/动态部分</button>
+              <button id="save-template-btn" type="button" class="btn primary small" data-testid="save-template" disabled>保存为模板</button>
+            </div>
+            <div id="template-parse-result" class="parse-result" data-testid="template-parse-result" hidden></div>
+            <label class="label" for="template-name-input">模板名称（保存识别结果/手改另存时使用）</label>
+            <input id="template-name-input" class="input" type="text" data-testid="template-name-input" maxlength="40" placeholder="例如：我的打招呼模板" autocomplete="off">
+            <p id="template-status" class="hint tiny" data-testid="template-status" role="status" aria-live="polite"></p>
+          </div>
+        </details>
+      </div>
+
+      <button id="generate-greeting-btn" type="button" class="btn primary big full" data-testid="generate-greeting-btn" disabled>生成打招呼语</button>
+      <button id="confirm-greeting-btn" type="button" class="btn primary big full confirm-btn" data-testid="confirm-greeting-btn" hidden disabled>确认生成并标记已发送</button>
+      <p id="greeting-fallback-note" class="hint tiny compat-note" data-testid="greeting-fallback-note" role="status" aria-live="polite" hidden></p>
+      <p id="greeting-status" class="hint" role="status" aria-live="polite"></p>
+      <div id="greeting-sent-row" class="greeting-sent-row" data-testid="greeting-sent-row" hidden>
+        <span id="greeting-sent-badge" class="greeting-sent-badge" data-testid="greeting-sent-badge" title="仅工作台标记，未实际发送">已发送打招呼语</span>
+        <button id="greeting-undo-btn" type="button" class="btn ghost tiny" data-testid="greeting-undo">撤销标记</button>
+      </div>
+
+      <div id="greeting-result" class="greeting-result" hidden>
+        <div id="greeting-preview-meta" class="preview-meta" data-testid="greeting-preview-meta" hidden>
+          <span id="greeting-preview-badge" class="preview-badge" data-testid="greeting-preview-badge" data-state="preview">试用预览 · 未保存（不写入岗位/投递）</span>
+          <span id="greeting-source" class="preview-source" data-testid="greeting-source"></span>
+        </div>
+        <div id="greeting-warnings" class="warn-box preview-warnings" data-testid="greeting-warnings" hidden></div>
+        <div id="greeting-missing" class="missing-fields" data-testid="greeting-missing" hidden></div>
+        <label id="greeting-input-label" class="label" for="greeting-input">可编辑话术（直接修改后会自动同步回对应岗位）</label>
+        <textarea id="greeting-input" class="textarea greeting-input" data-testid="greeting-input" rows="5" placeholder="生成后可直接修改"></textarea>
+        <div class="row wrap gap6">
+          <button id="copy-greeting-btn" type="button" class="btn secondary small" data-testid="copy-greeting">复制当前文本</button>
+          <button id="regenerate-greeting-btn" type="button" class="btn ghost small" data-testid="regenerate-greeting">重新生成</button>
+          <button id="save-as-template-btn" type="button" class="btn ghost small" data-testid="save-as-template" hidden>手改另存为模板</button>
+        </div>
+        <p id="greeting-sync-note" class="hint tiny" data-testid="greeting-sync-note"></p>
+        <ul id="greeting-tips" class="tips" data-testid="greeting-tips" hidden></ul>
+
+        <div id="revise-block" class="revise-block">
+          <label class="label" for="revision-input">修改要求（让 AI 基于当前稿改写）</label>
+          <textarea id="revision-input" class="textarea revision-input" data-testid="revision-input" rows="2" placeholder="例如：更简短正式一些，突出简历中的数据分析经验（不会编造简历外事实）"></textarea>
+          <button id="revise-greeting-btn" type="button" class="btn secondary small" data-testid="revise-greeting" disabled>按修改要求改写</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="section-progress" data-testid="progress-section" aria-labelledby="progress-title-heading">
+      <div class="section-head">
+        <h2 id="progress-title-heading"><span class="step">03</span> 求职进度</h2>
+        <span id="progress-stage" class="muted tiny" data-testid="progress-stage"></span>
+      </div>
+      <p class="hint tiny">勾选会更新投递阶段（首次创建投递）；「已发简历」锁定简历快照。</p>
+      <div class="progress-checks">
+        <label><input id="progress-resume-requested" type="checkbox" data-testid="progress-resume-requested"> 对方索要简历</label>
+        <label><input id="progress-resume-sent" type="checkbox" data-testid="progress-resume-sent"> 已发简历</label>
+        <label><input id="progress-resume-received" type="checkbox" data-testid="progress-resume-received"> 对方确认收到</label>
+        <label><input id="progress-interview-invited" type="checkbox" data-testid="progress-interview-invited"> 收到面试邀请</label>
+      </div>
+      <div id="progress-interview-wrap" class="progress-interview-wrap" hidden>
+        <label class="label" for="progress-interview-at">面试时间（可选）</label>
+        <input id="progress-interview-at" class="input" type="datetime-local" data-testid="progress-interview-at">
+      </div>
+      <p id="progress-status" class="hint tiny" data-testid="progress-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <details class="card collapse-card" id="resume-api-section" data-testid="resume-api-section">
+      <summary>
+        <span><span class="step">04</span> 简历与 API</span>
+        <span class="summary-hint">默认折叠</span>
+      </summary>
+      <div class="collapse-body">
+        <div class="field">
+          <label class="label" for="resume-select">简历版本（用于生成/改写信）</label>
+          <select id="resume-select" class="select" data-testid="resume-select">
+            <option value="auto">自动：沿用工作台当前简历</option>
+          </select>
+        </div>
+        <p id="resume-source-note" class="hint tiny" data-testid="resume-source-note"></p>
+
+        <div class="api-info">
+          <p><span class="label-inline">连接状态：</span><span id="conn-status" data-testid="conn-status">连接中…</span></p>
+          <p><span class="label-inline">扩展版本：</span><span id="extension-version" data-testid="extension-version">v3.0.0</span></p>
+          <p><span class="label-inline">工作台 API：</span><span id="api-config-status" data-testid="api-config-status">—</span></p>
+          <p><span class="label-inline">实测状态：</span><span id="api-verify-status" data-testid="api-verify-status">尚未调用模型（已配置不代表实测成功）</span></p>
+        </div>
+
+        <div class="field">
+          <label class="label" for="workbench-base">本地工作台地址</label>
+          <input id="workbench-base" class="input" type="url" data-testid="workbench-base" placeholder="http://127.0.0.1:4173" autocomplete="off" spellcheck="false" inputmode="url">
+        </div>
+        <div class="row wrap gap6">
+          <button id="save-base-btn" type="button" class="btn primary small" data-testid="save-base">保存并重新检测</button>
+          <button id="reset-base-btn" type="button" class="btn ghost small" data-testid="reset-base">恢复默认</button>
+        </div>
+        <p id="base-status" class="hint tiny" data-testid="base-status" role="status" aria-live="polite"></p>
+        <p class="hint tiny">API Key 只保存在本地工作台；扩展不读取、不保存、不展示或复制密钥。地址仅保存在本机 chrome.storage.local（默认 4173；若用 4180 请在此填写 http://127.0.0.1:4180 并保存）。</p>
+      </div>
+    </details>
+
+    <footer class="sp-footer">
+      <p class="sp-privacy-short">隐私：仅在你点击时读取当前页可见岗位内容，不自动发送消息、简历或投递。</p>
+      <details class="sp-privacy-details">
+        <summary>完整隐私说明</summary>
+        <p>不读取聊天记录、浏览历史或 API Key；不绕过招聘网站登录或内容限制。</p>
+      </details>
+    </footer>
+  </main>
+
+  <script type="module" src="sidepanel.js"></script>
+</body>
+</html>

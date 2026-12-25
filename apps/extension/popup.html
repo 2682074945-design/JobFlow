@@ -16,7 +16,7 @@
       </div>
     </div>
     <div class="topbar-actions">
-      <span class="version">v2.1.0</span>
+      <span class="version">v2.2.0</span>
       <button id="settingsToggleBtn" type="button" class="gear-btn" data-testid="settings-toggle" aria-expanded="false" aria-controls="settingsPanel" aria-label="工作台连接设置" title="工作台连接设置">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="3"></circle>
@@ -35,7 +35,7 @@
       </div>
       <label for="workbenchBase">本地工作台地址</label>
       <input id="workbenchBase" type="url" data-testid="workbench-base" placeholder="http://127.0.0.1:4173" autocomplete="off" spellcheck="false" inputmode="url" aria-describedby="workbenchBaseHint">
-      <p id="workbenchBaseHint" class="hint">默认 <code>http://127.0.0.1:4173</code>。如果你用其他端口（如 <code>4180</code>）启动 <code>npm start</code>，改成 <code>http://127.0.0.1:4180</code> 后保存即可，无需修改扩展代码；末尾的 <code>/</code> 会自动去掉。</p>
+      <p id="workbenchBaseHint" class="hint">默认 <code>http://127.0.0.1:4173</code>。如果你用其他端口（如 <code>4180</code>）启动 <code>npm start</code>，改成 <code>http://127.0.0.1:4180</code> 后保存即可，无需修改扩展代码；末尾的 <code>/</code> 会自动去掉。扩展只会自动连接这里配置的地址，不会扫描其他端口；非 <code>127.0.0.1</code>/<code>localhost</code> 主机需自行在 <code>manifest.json</code> 授权并确认可信。</p>
       <div class="actions">
         <button id="saveBaseBtn" type="button" class="primary" data-testid="save-base">保存并重新检测</button>
         <button id="resetBaseBtn" type="button" class="ghost" data-testid="reset-base">恢复默认</button>
@@ -70,6 +70,7 @@
         <input id="fieldUrl" type="url" placeholder="https://example.com/jobs/123" autocomplete="off">
         <label for="fieldJd">岗位描述 / JD</label>
         <textarea id="fieldJd" rows="8" placeholder="点击「读取当前岗位」后，这里会显示岗位描述，可手动补充或删改。"></textarea>
+        <p id="jdQualityHint" class="jd-quality" role="status" aria-live="polite" data-testid="jd-quality-hint" hidden></p>
 
         <div class="actions">
           <button id="saveJobBtn" type="button" class="primary" disabled>保存到 JobFlow</button>
@@ -80,9 +81,26 @@
           <p id="savedText" class="saved-text"></p>
           <div class="actions">
             <button id="openSavedJobBtn" type="button" class="secondary">在工作台查看该岗位</button>
+            <button id="generateGreetingBtn" type="button" class="secondary" data-testid="generate-greeting">生成打招呼话术</button>
             <button id="openJobsBtn" type="button" class="ghost">打开岗位中心</button>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section id="greetingSection" class="card greeting-card" data-testid="greeting-section" aria-labelledby="greeting-title" hidden>
+      <div class="section-heading">
+        <h2 id="greeting-title">工作台代理 · 打招呼话术</h2>
+        <button id="closeGreetingBtn" type="button" class="icon-btn" aria-label="收起打招呼话术">收起</button>
+      </div>
+      <p id="greetingJobLabel" class="greeting-job-label"></p>
+      <p id="greetingStatus" class="hint" role="status" aria-live="polite"></p>
+      <blockquote id="greetingText" class="greeting-text" data-testid="greeting-text" hidden></blockquote>
+      <ul id="greetingTips" class="greeting-tips" data-testid="greeting-tips" hidden></ul>
+      <p id="greetingModeNote" class="hint greeting-mode-note"></p>
+      <div class="actions">
+        <button id="copyGreetingBtn" type="button" class="secondary" data-testid="copy-greeting" hidden>复制话术</button>
+        <button id="regenerateGreetingBtn" type="button" class="ghost" data-testid="regenerate-greeting" hidden>重新生成</button>
       </div>
     </section>
 
@@ -92,6 +110,7 @@
         <button id="refreshOverviewBtn" type="button" class="icon-btn" aria-label="刷新工作台连接与数据" title="刷新工作台连接与数据">刷新</button>
       </div>
       <p id="overviewStatus" class="hint" role="status" aria-live="polite">正在读取本地工作台数据…</p>
+      <p id="apiStatus" class="hint api-status" data-testid="api-status" hidden></p>
       <div id="overviewStats" class="stats" hidden>
         <div class="stat"><strong id="statJobs">0</strong><span>岗位</span></div>
         <div class="stat"><strong id="statApps">0</strong><span>投递</span></div>
@@ -129,7 +148,7 @@
     </section>
 
     <footer>
-      隐私说明：扩展只在您点击按钮时读取当前页可见岗位内容，不读取聊天记录或浏览历史，不接触 API Key；保存前可编辑确认，不会自动发送消息、简历或投递。数据仅写入你配置的本地 JobFlow 工作台（默认 <code>http://127.0.0.1:4173</code>，可在右上角「设置」修改）。
+      隐私说明：扩展只在您点击按钮时读取当前页可见岗位内容，不读取聊天记录或浏览历史，不接触、保存或展示 API Key；AI 配置与密钥只保留在本地工作台，话术等由工作台代理生成。保存前可编辑确认，不会自动发送消息、简历或投递，也不会绕过招聘网站的登录或内容限制。数据仅写入你配置的本地 JobFlow 工作台（默认 <code>http://127.0.0.1:4173</code>，可在右上角「设置」修改）。
     </footer>
   </main>
 

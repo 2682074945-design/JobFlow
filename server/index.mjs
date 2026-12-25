@@ -8,6 +8,7 @@ import { createStore } from './store.mjs'
 import { createAI } from './ai.mjs'
 import { createRouter, sendJson, sendError, handleError } from './http-utils.mjs'
 import { registerRoutes } from './routes/index.mjs'
+import { presentResume } from '../packages/shared/model.mjs'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -192,7 +193,7 @@ export async function createApp({ dataDir, env, fetchImpl, repoRoot } = {}) {
     const { caps, ...publicSettings } = aiStatus || {}
     sendJson(res, 200, {
       profile: store.getSection('profile'),
-      resumes: store.getSection('resumes'),
+      resumes: store.getSection('resumes').map(presentResume),
       jobs: store.getSection('jobs'),
       applications: store.getSection('applications'),
       interviews: store.getSection('interviews'),
@@ -202,7 +203,7 @@ export async function createApp({ dataDir, env, fetchImpl, repoRoot } = {}) {
     })
   })
 
-  registerRoutes(router, ctx)
+  await registerRoutes(router, ctx)
 
   const webRoot = path.join(root, 'web')
 

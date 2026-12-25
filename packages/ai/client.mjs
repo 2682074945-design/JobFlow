@@ -268,7 +268,7 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
       return toPublicSettings(readSettings())
     },
 
-    async chat({ task, payload = {}, system, user, json = true } = {}) {
+    async chat({ task, payload = {}, system, user, json = true, timeout, maxTokens } = {}) {
       const settings = readSettings()
       // 多模态消息（OpenAI content parts 数组）与视觉任务走视觉模型，且不用于 mock 图片识别
       const isMultimodal = Array.isArray(user)
@@ -301,11 +301,14 @@ export function createAI({ store, env = process.env, fetchImpl = fetch, timeoutM
 
       // 视觉模型对 response_format 的支持因厂商/模型而异，视觉任务不传 response_format，
       // 仍通过提示词约束 + parseJsonLoose 解析 JSON，兼容性更稳。
+      const callTimeout = Number.isFinite(Number(timeout)) && Number(timeout) > 0 ? Number(timeout) : effectiveTimeout
       const { content } = await requestCompletion({
         settings,
         messages,
         model: isVisionTask ? settings.visionModel : settings.textModel,
-        json: !isVisionTask && json !== false
+        json: !isVisionTask && json !== false,
+        timeout: callTimeout,
+        maxTokens
       })
       if (json === false) {
         return { text: content.trim() }

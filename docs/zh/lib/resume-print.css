@@ -1,0 +1,260 @@
+/* JobFlow — W6 作品链接紧凑展示、窄屏适配与打印/PDF 超链接样式
+   由 W0 在 web/index.html 引入（放在 views/resume.css 之后）；不重写暖白/橙色/深蓝主题。 */
+
+/* ---------- 链接行：按项目标题紧凑展示（默认 compact） ---------- */
+.resume-paper .resume-links,
+.resume-links {
+  display: block;
+  max-width: 100%;
+  margin: calc(0.4mm * var(--resume-spacing, 1)) 0 calc(0.6mm * var(--resume-spacing, 1));
+  color: #223F72;
+  font-size: 0.86em;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.resume-paper .resume-link-group,
+.resume-link-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3mm 1.6mm;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.resume-link-group-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: #223F72;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.resume-link-list {
+  display: inline;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+/* 真实 <a href>：不依赖 JS 点击事件；标签可点击，长地址不在正文展开 */
+.resume-paper .resume-link,
+.resume-link {
+  display: inline;
+  color: #223F72;
+  font-weight: 500;
+  text-decoration: none;
+  border-bottom: 0.25mm solid rgba(34, 63, 114, 0.35);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.resume-link:hover,
+.resume-link:focus-visible {
+  color: #b04d24;
+  border-bottom-color: #b04d24;
+  outline: none;
+}
+
+.resume-link:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 122, 69, 0.35);
+  border-radius: 2px;
+}
+
+.resume-link-sep {
+  color: #9A9A9A;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* full 模式才展示短地址（始终截断，不展示原始长 URL） */
+.resume-link-url {
+  display: inline;
+  margin-left: 0.6mm;
+  color: #7A7A7A;
+  font-size: 0.9em;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.resume-links-compact .resume-link-url,
+.resume-links-labels-only .resume-link-url {
+  display: none;
+}
+
+/* 更紧凑的 labels-only 模式（分页压缩时由 compactPlan.linkMode 选择） */
+.resume-links-labels-only {
+  font-size: 0.82em;
+  line-height: 1.25;
+  margin-top: calc(0.2mm * var(--resume-spacing, 1));
+  margin-bottom: calc(0.3mm * var(--resume-spacing, 1));
+}
+
+.resume-links-labels-only .resume-link-group {
+  gap: 0.15mm 0.9mm;
+}
+
+.resume-links-labels-only .resume-link {
+  border-bottom: 0;
+  font-weight: 500;
+}
+
+/* 项目条目：标题旁/条目内紧凑放置；标题行内放置时不重复项目标题 */
+.resume-entry > .resume-links {
+  margin: calc(0.4mm * var(--resume-spacing, 1)) 0 calc(0.7mm * var(--resume-spacing, 1));
+}
+
+.resume-entry-heading > .resume-links,
+.resume-entry-heading .resume-links {
+  flex: 0 1 auto;
+  margin: 0 0 0 auto;
+  font-size: 0.82em;
+  line-height: 1.3;
+  text-align: right;
+}
+
+.resume-entry-heading .resume-links .resume-link-group-title {
+  display: none;
+}
+
+.resume-entry-heading .resume-links .resume-link-group {
+  justify-content: flex-end;
+}
+
+/* 未匹配项目的“作品链接”行：位于项目板块末尾或摘要后 */
+.resume-links .resume-link-group-unmatched .resume-link-group-title {
+  color: #223F72;
+}
+
+/* ---------- 窄屏（375px 侧边栏/窄分栏）：不横向溢出，标签自动换行 ---------- */
+@media screen and (max-width: 640px) {
+  .resume-paper .resume-links,
+  .resume-links {
+    font-size: 0.8em;
+    line-height: 1.3;
+    gap: 0.2mm;
+  }
+
+  .resume-paper .resume-link-group,
+  .resume-link-group {
+    gap: 0.2mm 1mm;
+  }
+
+  .resume-link {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .resume-link-group-title {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  .resume-link-list {
+    flex: 1 1 auto;
+  }
+
+  .resume-entry-heading > .resume-links,
+  .resume-entry-heading .resume-links {
+    flex: 1 1 100%;
+    margin: 0.3mm 0 0;
+    text-align: left;
+  }
+
+  .resume-entry-heading .resume-links .resume-link-group {
+    justify-content: flex-start;
+  }
+}
+
+@media screen and (max-width: 420px) {
+  .resume-paper .resume-links,
+  .resume-links {
+    font-size: 0.76em;
+    gap: 0;
+  }
+
+  .resume-link-sep {
+    margin: 0 0.15mm;
+  }
+
+  .resume-links-labels-only .resume-link-group {
+    gap: 0.1mm 0.6mm;
+  }
+}
+
+/* ---------- 打印 / PDF：保留真实 <a href> 供浏览器生成 URI 注解 ---------- */
+@media print {
+  #print-root .resume-links,
+  #print-root .resume-link-group,
+  #print-root .resume-link-list {
+    max-width: 100% !important;
+    overflow: visible !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #print-root .resume-links {
+    display: block !important;
+    font-size: 0.82em !important;
+    line-height: 1.3 !important;
+    margin: calc(0.3mm * var(--resume-spacing, 1)) 0 calc(0.5mm * var(--resume-spacing, 1)) !important;
+  }
+
+  #print-root .resume-link-group {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: baseline !important;
+    gap: 0.2mm 1.2mm !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* 打印/PDF 中隐藏长地址文本，但保留 <a href> 与标签文本（Chrome 生成 /Subtype /Link + /URI 注解） */
+  #print-root .resume-link-url {
+    display: none !important;
+  }
+
+  #print-root .resume-link,
+  #print-root .resume-link:link,
+  #print-root .resume-link:visited,
+  #print-root .resume-link:hover,
+  #print-root .resume-link:focus {
+    display: inline !important;
+    color: #223F72 !important;
+    text-decoration: none !important;
+    border-bottom: 0 !important;
+    box-shadow: none !important;
+    outline: none !important;
+    cursor: pointer !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #print-root .resume-link-sep {
+    color: #9A9A9A !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #print-root .resume-link-group-title {
+    color: #223F72 !important;
+    font-weight: 700 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #print-root .resume-entry-heading .resume-links {
+    display: inline-block !important;
+    margin: 0 0 0 auto !important;
+    text-align: right !important;
+  }
+}

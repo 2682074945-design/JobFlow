@@ -16,6 +16,30 @@ import {
   STYLES,
 } from '../../packages/interview/engine.mjs';
 import { pickQuestionsFor } from '../../packages/knowledge/question-bank.mjs';
+import {
+  skippedEvaluation,
+  evaluateAnswerP0,
+  rescoreAnswer,
+} from '../../packages/interview/p0-score.mjs';
+import { buildReportP0 } from '../../packages/interview/p0-report.mjs';
+import {
+  normalizeInterviewMode,
+  normalizePracticeInput as normalizeP0PracticeInput,
+  resolveModeSnapshot,
+} from '../../packages/interview/p0-mode.mjs';
+
+async function optionalImport(relPath) {
+  try {
+    return await import(relPath);
+  } catch (err) {
+    if (err && (err.code === 'ERR_MODULE_NOT_FOUND' || err.code === 'MODULE_NOT_FOUND')) return null;
+    throw err;
+  }
+}
+
+function normKeyText(text) {
+  return String(text || '').replace(/\s+/g, '').toLowerCase();
+}
 
 function isPlainObject(v) {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
@@ -131,6 +155,15 @@ function scoreOf(q) {
   return Number.isFinite(n) ? n : 0;
 }
 
+function historyScoreOf(q) {
+  const ev = q && q.evaluation && typeof q.evaluation === 'object' ? q.evaluation : null;
+  if (!ev) return null;
+  if (ev.status && ev.status !== 'scored') return null;
+  if (ev.score === null || ev.score === undefined || ev.score === '') return null;
+  const n = Number(ev.score);
+  return Number.isFinite(n) ? n : null;
+}
+
 function historyBefore(questions, target) {
   return questions
     .filter((q) => q && q.answeredAt && q !== target && q.id !== target.id)
@@ -139,10 +172,18 @@ function historyBefore(questions, target) {
       text: q.text,
       kind: q.kind,
       answer: q.answer || '',
-      score: q.evaluation && Number.isFinite(Number(q.evaluation.score)) ? Number(q.evaluation.score) : null,
+      score: historyScoreOf(q),
       isFollowUp: Boolean(q.isFollowUp),
       rootId: q.rootId || null,
     }));
+}
+
+/** 下一题生成失败时的本地回退：取首个未问过的计划题，避免已作答内容丢失。 */
+function nextPlannedFallback(history, target, planned) {
+  const askedKeys = new Set(history.map((h) => normKeyText(h.question)));
+  askedKeys.add(normKeyText(target.text));
+  const nextPlanned = normalizePlanned(planned).find((q) => !askedKeys.has(normKeyText(q.text))) || null;
+  return { question: nextPlanned, isFollowUp: false };
 }
 
 function answeredHistory(questions) {
@@ -153,7 +194,7 @@ function answeredHistory(questions) {
       text: q.text,
       kind: q.kind,
       answer: q.answer || '',
-      score: q.evaluation && Number.isFinite(Number(q.evaluation.score)) ? Number(q.evaluation.score) : null,
+      score: historyScoreOf(q),
     }));
 }
 
@@ -195,6 +236,15 @@ export function register(router, ctx = {}) {
     return withSnapshot.length ? withSnapshot[0].resumeSnapshot : null;
   }
 
+  function findApplicationRecord(jobId) {
+    if (!jobId) return null;
+    const apps = loadApplications().filter((a) => a && a.jobId === jobId);
+    const withSnapshot = apps
+      .filter((a) => isPlainObject(a.resumeSnapshot) && isPlainObject(a.resumeSnapshot.content))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    return withSnapshot.length ? withSnapshot[0] : null;
+  }
+
   function findInterviewIndex(list, id) {
     const idx = list.findIndex((itv) => itv && itv.id === id);
     if (idx < 0) throw new HttpError(404, 'INTERVIEW_NOT_FOUND', '模拟面试会话不存在或已被删除');
@@ -232,19 +282,71 @@ export function register(router, ctx = {}) {
     return buildSnapshotFromProfile(profile, at);
   }
 
-  function buildSession({ id, job, snapshot, style, round, durationMin, planned, source, at }) {
+  function normalizeModeInput(input) {
+    // W5 集成：统一走 W3 p0-mode 的模式归一（缺省 real；非法 400 INVALID_MODE）
+    return normalizeInterviewMode(input);
+  }
+
+  function normalizePracticeInput(input) {
+    // W5 集成：统一走 W3 p0-mode 的专项训练参数校验
+    return normalizeP0PracticeInput(input);
+  }
+
+  /** 解析快照并附带 snapshotRef / sourceApplicationId（W5 集成：走 W3 resolveModeSnapshot；不写 applications）。 */
+  function resolveSnapshotWithRef({ mode, jobId, resumeId, practice, at }) {
+    const resolved = resolveModeSnapshot({
+      mode,
+      jobId: jobId || null,
+      resumeId: resumeId || null,
+      practice: practice || null,
+      jobs: loadJobs(),
+      resumes: store.getSection('resumes'),
+      applications: loadApplications(),
+      interviews: loadInterviews(),
+      profile: store.getSection('profile'),
+      at,
+    });
+    return {
+      snapshot: resolved.snapshot,
+      snapshotRef: resolved.snapshotRef,
+      sourceApplicationId: resolved.sourceApplicationId,
+      practice: resolved.practice,
+    };
+  }
+
+  function buildSession({
+    id,
+    job,
+    snapshot,
+    style,
+    round,
+    durationMin,
+    planned,
+    source,
+    at,
+    mode = 'real',
+    snapshotRef = null,
+    sourceApplicationId = null,
+    practice = null,
+    questionSetFingerprint = undefined,
+    fingerprintInput = undefined,
+    memory = undefined,
+    firstQuestion = null,
+  }) {
     const first = planned[0] || {
       text: '请先做一个 1-2 分钟的自我介绍，重点说说你与目标岗位最相关的经历和优势。',
       kind: 'opening',
     };
-    const firstQuestion = makeQuestion({
-      text: first.text,
-      kind: first.kind,
-      index: 0,
-      isFollowUp: false,
-      at,
-    });
-    return {
+    const firstQ =
+      firstQuestion ||
+      makeQuestion({
+        text: first.text,
+        kind: first.kind,
+        index: 0,
+        isFollowUp: false,
+        at,
+      });
+    const session = {
       id,
       jobId: job ? job.id : null,
       resumeId: snapshot.resumeId || null,
@@ -254,16 +356,57 @@ export function register(router, ctx = {}) {
       round,
       durationMin,
       status: 'in_progress',
-      questions: [firstQuestion],
+      questions: [firstQ],
       currentIndex: 0,
       startedAt: at,
       endedAt: null,
       report: null,
       source,
-      planned: planned.map((q) => ({ text: q.text, kind: q.kind })),
+      planned: planned.map((q) => ({
+        text: q.text,
+        kind: q.kind,
+        ...(q.competency ? { competency: q.competency } : {}),
+        ...(q.source ? { source: q.source } : {}),
+      })),
+      mode,
+      evaluationVersion: 2,
+      snapshotRef: snapshotRef || {
+        source: snapshot && snapshot.resumeId ? 'resume' : 'profile',
+        applicationId: sourceApplicationId || null,
+        resumeId: snapshot?.resumeId || null,
+        name: snapshot?.name || '',
+        lockedAt: snapshot?.lockedAt || at,
+      },
+      sourceApplicationId: sourceApplicationId || null,
+      reverse: { items: [], updatedAt: at },
+      attempts: [],
+      followUpCount: 0,
       createdAt: at,
       updatedAt: at,
     };
+    if (practice) session.practice = practice;
+    if (questionSetFingerprint) session.questionSetFingerprint = questionSetFingerprint;
+    if (fingerprintInput) session.fingerprintInput = fingerprintInput;
+    if (memory) session.memory = memory;
+    return session;
+  }
+
+  function collectReverseItems(interview) {
+    if (!interview || typeof interview !== 'object') return [];
+    const rev = interview.reverse;
+    if (rev && typeof rev === 'object' && !Array.isArray(rev) && Array.isArray(rev.items)) return rev.items;
+    if (Array.isArray(rev)) return rev;
+    if (rev && typeof rev === 'object' && rev.question) return [rev];
+    if (Array.isArray(interview.reverses)) return interview.reverses;
+    return [];
+  }
+
+  function stopReasonForEvaluation(evaluation) {
+    const st = evaluation && evaluation.status;
+    if (st === 'skipped') return 'skipped';
+    if (st === 'invalid_answer') return 'invalid_answer';
+    if (st === 'scoring_failed' || st === 'not_assessed') return 'not_scored';
+    return 'answered_enough';
   }
 
   // 创建模拟面试会话
@@ -283,6 +426,8 @@ export function register(router, ctx = {}) {
     const style = resolveStyle(body.style);
     const round = resolveRound(body.round);
     const durationMin = resolveDuration(body.durationMin);
+    const mode = normalizeModeInput(body.mode);
+    const practice = mode === 'practice' ? normalizePracticeInput(body.practice) : null;
 
     return withLock(async () => {
       let job = null;
@@ -291,19 +436,95 @@ export function register(router, ctx = {}) {
         if (!job) throw new HttpError(404, 'JOB_NOT_FOUND', '岗位不存在或已被删除');
       }
       const at = nowIso();
-      const snapshot = resolveSnapshot({ jobId: jobId || null, resumeId, at });
-      const knowledge = pickQuestionsFor({ job, count: 8, round });
-      const plan = await planInterview({
-        ai,
-        job,
-        resume: snapshot,
-        style,
-        round,
-        durationMin,
-        knowledge,
+      const resolvedMode = resolveSnapshotWithRef({
+        mode,
+        jobId: jobId || null,
+        resumeId,
+        practice,
+        at,
       });
-      const planned = normalizePlanned(plan.questions);
+      const { snapshot, snapshotRef, sourceApplicationId } = resolvedMode;
+      const resolvedPractice = resolvedMode.practice || practice;
+      const knowledge = pickQuestionsFor({ job, count: 8, round });
+      const p0Plan = await optionalImport('../../packages/interview/p0-plan.mjs');
+      const p0Memory = await optionalImport('../../packages/interview/p0-memory.mjs');
+      let planned = [];
+      let questionSetFingerprint;
+      let fingerprintInput;
+      if (p0Plan && typeof p0Plan.planInterviewP0 === 'function') {
+        const plan = await p0Plan.planInterviewP0({
+          ai,
+          job,
+          resume: snapshot,
+          style,
+          round,
+          durationMin,
+          knowledge,
+          previousInterview: null,
+          forceReplan: true,
+          at,
+        });
+        const rawPlanned = Array.isArray(plan && plan.planned) ? plan.planned : [];
+        planned = rawPlanned
+          .map((q, i) => {
+            const text = cleanStr(q && (q.text || q.question), 200);
+            if (!text) return null;
+            const kind = q && ['opening', 'resume', 'job', 'behavior', 'technical', 'reverse'].includes(q.kind)
+              ? q.kind
+              : inferKind(text, i);
+            const out = { text, kind };
+            if (q && q.competency) out.competency = cleanStr(q.competency, 80);
+            if (q && q.source) out.source = cleanStr(q.source, 40);
+            return out;
+          })
+          .filter(Boolean);
+        if (!planned.length) planned = normalizePlanned(plan && plan.planned);
+        questionSetFingerprint = (plan && (plan.fingerprint || plan.questionSetFingerprint)) || undefined;
+        fingerprintInput = (plan && plan.fingerprintInput) || undefined;
+      } else {
+        const plan = await planInterview({
+          ai,
+          job,
+          resume: snapshot,
+          style,
+          round,
+          durationMin,
+          knowledge,
+        });
+        planned = normalizePlanned(plan.questions);
+      }
       const source = await currentSource();
+      const first = planned[0] || {
+        text: '请先做一个 1-2 分钟的自我介绍，重点说说你与目标岗位最相关的经历和优势。',
+        kind: 'opening',
+      };
+      let firstQuestion = null;
+      if (p0Plan && typeof p0Plan.buildQuestionObject === 'function') {
+        const resumeVersion = {
+          resumeId: snapshot.resumeId || null,
+          name: snapshot.name || '',
+          lockedAt: snapshot.lockedAt || at,
+          contentHash: (fingerprintInput && fingerprintInput.resumeHash) || '',
+        };
+        firstQuestion = p0Plan.buildQuestionObject({
+          id: createId('q'),
+          index: 0,
+          text: first.text,
+          kind: first.kind,
+          isFollowUp: false,
+          rootId: null,
+          at,
+          origin: 'planned',
+          source: first.source,
+          sourceJobId: job ? job.id : null,
+          sourceJobTitle: job ? job.title : '',
+          sourceCompany: job ? job.company : '',
+          resumeVersion,
+          competency: first.competency,
+          fingerprint: questionSetFingerprint,
+        });
+      }
+      const memory = p0Memory && typeof p0Memory.emptyMemory === 'function' ? p0Memory.emptyMemory() : undefined;
       const interview = buildSession({
         id: createId('itv'),
         job,
@@ -314,6 +535,14 @@ export function register(router, ctx = {}) {
         planned,
         source,
         at,
+        mode,
+        snapshotRef,
+        sourceApplicationId,
+        practice: resolvedPractice,
+        questionSetFingerprint,
+        fingerprintInput,
+        memory,
+        firstQuestion,
       });
       const list = loadInterviews();
       list.push(interview);
@@ -341,10 +570,13 @@ export function register(router, ctx = {}) {
     const parsed = req && req.body !== undefined ? req.body : await readJson(req);
     const body = isPlainObject(parsed) ? parsed : {};
     const id = (params && params.id) || (req && req.params && req.params.id);
+    const skipped = body.skipped === true;
     const rawAnswer = typeof body.answer === 'string' ? body.answer : '';
     const answer = rawAnswer.trim();
-    if (!answer) throw new HttpError(400, 'EMPTY_ANSWER', '回答不能为空，请先输入你的回答再提交');
-    if (answer.length > 8000) throw new HttpError(400, 'ANSWER_TOO_LONG', '回答内容过长（最多 8000 字）');
+    if (!skipped) {
+      if (!answer) throw new HttpError(400, 'EMPTY_ANSWER', '回答不能为空，请先输入你的回答再提交');
+      if (answer.length > 8000) throw new HttpError(400, 'ANSWER_TOO_LONG', '回答内容过长（最多 8000 字）');
+    }
 
     const questionId =
       typeof body.questionId === 'string' && body.questionId.trim() ? body.questionId.trim() : null;
@@ -385,37 +617,152 @@ export function register(router, ctx = {}) {
       const job = findJob(interview.jobId);
       const history = historyBefore(questions, target);
       const at = nowIso();
-      const { evaluation, followUp } = await evaluateAnswer({
-        ai,
-        job,
-        resume: interview.resumeSnapshot,
-        style: interview.style,
-        question: target,
-        answer,
-        history,
-      });
-      target.answer = answer;
+      const p0Memory = await optionalImport('../../packages/interview/p0-memory.mjs');
+      const p0Followup = await optionalImport('../../packages/interview/p0-followup.mjs');
+      const p0Plan = await optionalImport('../../packages/interview/p0-plan.mjs');
+
+      let evaluation;
+      let followUp = null;
+      if (skipped) {
+        evaluation = skippedEvaluation({
+          at,
+          meta: { source: interview.source === 'model' ? 'model' : 'mock', evaluatedAt: at },
+        });
+      } else {
+        const result = await evaluateAnswerP0({
+          ai,
+          job,
+          resume: interview.resumeSnapshot,
+          style: interview.style,
+          question: target,
+          answer,
+          history,
+          memory:
+            interview.memory ||
+            (p0Memory && typeof p0Memory.emptyMemory === 'function' ? p0Memory.emptyMemory() : undefined),
+          at,
+        });
+        evaluation = result.evaluation;
+        followUp = result.followUp;
+      }
+      // 强制：仅有效且已评分的回答保留追问；无效/跳过/未评分不追问
+      const safeFollowUp = evaluation.status === 'scored' ? followUp : null;
+      target.answer = skipped ? '' : answer;
       target.answeredAt = at;
       target.evaluation = evaluation;
+      if (skipped) {
+        target.skipped = true;
+        target.skippedAt = at;
+      }
+
+      if (p0Memory && typeof p0Memory.updateMemory === 'function') {
+        try {
+          const nextMemory = await p0Memory.updateMemory({
+            memory: interview.memory,
+            question: target,
+            answer: skipped ? '' : answer,
+            evaluation,
+            job,
+            resumeSnapshot: interview.resumeSnapshot,
+            at,
+          });
+          if (nextMemory) interview.memory = nextMemory;
+        } catch {
+          // 记忆更新失败不影响作答主流程
+        }
+      }
 
       const answeredCount = questions.filter((q) => q && q.answeredAt).length;
-      const planned = normalizePlanned(
+      const plannedForDecision =
         Array.isArray(interview.planned) && interview.planned.length
           ? interview.planned
-          : questions.filter((q) => !q.isFollowUp).map((q) => ({ text: q.text, kind: q.kind }))
-      );
-      const decision = await decideNext({
-        ai,
-        job,
-        resume: interview.resumeSnapshot,
-        style: interview.style,
-        question: target,
-        answer,
-        history,
-        askedCount: answeredCount,
-        planned,
-        followUp,
-      });
+          : questions.filter((q) => !q.isFollowUp).map((q) => ({ text: q.text, kind: q.kind }));
+
+      let decision = null;
+      let followUpDecision = null;
+      if (p0Followup && typeof p0Followup.decideNextP0 === 'function') {
+        try {
+          decision = await p0Followup.decideNextP0({
+            ai,
+            job,
+            resume: interview.resumeSnapshot,
+            style: interview.style,
+            question: target,
+            answer: skipped ? '' : answer,
+            evaluation,
+            history,
+            memory: interview.memory,
+            askedCount: answeredCount,
+            planned: plannedForDecision,
+            followUp: safeFollowUp,
+            followUpCount: Number(interview.followUpCount) || 0,
+            at,
+          });
+          followUpDecision =
+            decision && decision.followUpDecision
+              ? decision.followUpDecision
+              : {
+                  shouldFollowUp: Boolean(decision && decision.isFollowUp),
+                  stopReason: decision && decision.isFollowUp ? null : stopReasonForEvaluation(evaluation),
+                  budget: {
+                    sameQuestionFollowUps: 0,
+                    totalFollowUps: Number(interview.followUpCount) || 0,
+                    maxSameQuestion: 1,
+                    maxTotal: 3,
+                  },
+                  at,
+                };
+          if (decision && decision.isFollowUp) {
+            interview.followUpCount = (Number(interview.followUpCount) || 0) + 1;
+          }
+        } catch {
+          // 追问决策/下一题生成失败（如 live 模型网络异常）不阻塞作答保存：本地回退到下一计划题
+          decision = nextPlannedFallback(history, target, plannedForDecision);
+          followUpDecision = {
+            shouldFollowUp: false,
+            stopReason: stopReasonForEvaluation(evaluation),
+            budget: {
+              sameQuestionFollowUps: 0,
+              totalFollowUps: Number(interview.followUpCount) || 0,
+              maxSameQuestion: 1,
+              maxTotal: 3,
+            },
+            at,
+          };
+        }
+      } else {
+        try {
+          decision = await decideNext({
+            ai,
+            job,
+            resume: interview.resumeSnapshot,
+            style: interview.style,
+            question: target,
+            answer: skipped ? '' : answer,
+            history,
+            askedCount: answeredCount,
+            planned: plannedForDecision,
+            followUp: safeFollowUp,
+          });
+        } catch {
+          // 下一题生成失败时本地回退到首个未问计划题，避免已作答内容丢失
+          decision = nextPlannedFallback(history, target, plannedForDecision);
+        }
+        const isFu = Boolean(decision && decision.isFollowUp);
+        followUpDecision = {
+          shouldFollowUp: isFu,
+          stopReason: isFu ? null : safeFollowUp ? 'answered_enough' : stopReasonForEvaluation(evaluation),
+          budget: {
+            sameQuestionFollowUps: 0,
+            totalFollowUps: Number(interview.followUpCount) || 0,
+            maxSameQuestion: 1,
+            maxTotal: 3,
+          },
+          at,
+        };
+        if (isFu) interview.followUpCount = (Number(interview.followUpCount) || 0) + 1;
+      }
+      target.followUpDecision = followUpDecision;
 
       let nextQuestion = null;
       if (decision && decision.question && decision.question.text) {
@@ -423,14 +770,41 @@ export function register(router, ctx = {}) {
         const rootId = isFollowUp
           ? decision.question.rootId || target.rootId || target.id
           : null;
-        nextQuestion = makeQuestion({
-          text: decision.question.text,
-          kind: decision.question.kind,
-          index: questions.length,
-          isFollowUp,
-          rootId,
-          at: nowIso(),
-        });
+        const nextAt = nowIso();
+        if (p0Plan && typeof p0Plan.buildQuestionObject === 'function') {
+          const resumeVersion = {
+            resumeId: interview.resumeSnapshot?.resumeId || null,
+            name: interview.resumeSnapshot?.name || '',
+            lockedAt: interview.resumeSnapshot?.lockedAt || at,
+            contentHash: (interview.fingerprintInput && interview.fingerprintInput.resumeHash) || '',
+          };
+          nextQuestion = p0Plan.buildQuestionObject({
+            id: createId('q'),
+            index: questions.length,
+            text: decision.question.text,
+            kind: decision.question.kind || target.kind || 'behavior',
+            isFollowUp,
+            rootId,
+            at: nextAt,
+            origin: isFollowUp ? 'follow_up' : 'planned',
+            source: target.source,
+            sourceJobId: target.sourceJobId ?? (interview.jobId || null),
+            sourceJobTitle: target.sourceJobTitle || (job ? job.title : ''),
+            sourceCompany: target.sourceCompany || (job ? job.company : ''),
+            resumeVersion,
+            competency: decision.question.competency || target.competency,
+            fingerprint: target.fingerprint || interview.questionSetFingerprint,
+          });
+        } else {
+          nextQuestion = makeQuestion({
+            text: decision.question.text,
+            kind: decision.question.kind || target.kind || 'behavior',
+            index: questions.length,
+            isFollowUp,
+            rootId,
+            at: nextAt,
+          });
+        }
         questions.push(nextQuestion);
         interview.questions = questions;
         interview.currentIndex = nextQuestion.index;
@@ -441,7 +815,13 @@ export function register(router, ctx = {}) {
       interview.updatedAt = nowIso();
       list[idx] = interview;
       saveInterviews(list);
-      sendJson(res, 200, { interview, evaluation, nextQuestion });
+      sendJson(res, 200, {
+        interview,
+        evaluation,
+        nextQuestion,
+        followUpDecision: target.followUpDecision || null,
+        stopReason: target.followUpDecision ? target.followUpDecision.stopReason : null,
+      });
     });
   });
 
@@ -487,14 +867,17 @@ export function register(router, ctx = {}) {
         throw new HttpError(400, 'NO_ANSWERS', '还没有作答任何题目，请至少完成 1 道题后再结束面试');
       }
       const job = findJob(interview.jobId);
-      const report = await buildReport({
+      const at = nowIso();
+      const report = await buildReportP0({
         ai,
         job,
         resume: interview.resumeSnapshot,
         style: interview.style,
         questions,
+        reverses: collectReverseItems(interview),
+        mode: interview.mode || 'real',
+        at,
       });
-      const at = nowIso();
       interview.status = 'completed';
       interview.endedAt = at;
       interview.report = report;
@@ -503,6 +886,60 @@ export function register(router, ctx = {}) {
       list[idx] = interview;
       saveInterviews(list);
       sendJson(res, 200, { interview });
+    });
+  });
+
+  // 重评已作答题目（scoring_failed 待评价 → 重新评分；已完成会话重算报告并保留 endedAt）
+  router.add('POST', '/api/interviews/:id/questions/:qid/rescore', async (req, res, params = {}) => {
+    const id = (params && params.id) || (req && req.params && req.params.id);
+    const qid = (params && params.qid) || (req && req.params && req.params.qid);
+    return withLock(async () => {
+      const list = loadInterviews();
+      const idx = findInterviewIndex(list, id);
+      const current = list[idx];
+      const interview = cloneJson(current);
+      const questions = Array.isArray(interview.questions) ? interview.questions : [];
+      const target = questions.find((q) => q && q.id === qid) || null;
+      if (!target) throw new HttpError(404, 'QUESTION_NOT_FOUND', '未找到对应的题目');
+      if (!target.answeredAt) throw new HttpError(400, 'QUESTION_NOT_ANSWERED', '该题目尚未作答，无法重评');
+      if (target.skipped) throw new HttpError(400, 'QUESTION_SKIPPED', '已跳过的题目无需重评');
+
+      const job = findJob(interview.jobId);
+      const history = historyBefore(questions, target);
+      const at = nowIso();
+      const p0Memory = await optionalImport('../../packages/interview/p0-memory.mjs');
+      const { evaluation } = await rescoreAnswer({
+        ai,
+        job,
+        resume: interview.resumeSnapshot,
+        style: interview.style,
+        question: target,
+        answer: target.answer || '',
+        history,
+        memory:
+          interview.memory ||
+          (p0Memory && typeof p0Memory.emptyMemory === 'function' ? p0Memory.emptyMemory() : undefined),
+        at,
+      });
+      target.evaluation = evaluation;
+      interview.questions = questions;
+      if (interview.status === 'completed' || interview.report) {
+        const reportAt = nowIso();
+        interview.report = await buildReportP0({
+          ai,
+          job,
+          resume: interview.resumeSnapshot,
+          style: interview.style,
+          questions,
+          reverses: collectReverseItems(interview),
+          mode: interview.mode || 'real',
+          at: reportAt,
+        });
+      }
+      interview.updatedAt = nowIso();
+      list[idx] = interview;
+      saveInterviews(list);
+      sendJson(res, 200, { interview, evaluation });
     });
   });
 

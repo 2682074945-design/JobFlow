@@ -1,7 +1,7 @@
 // Greeting message generation: calls the `job.greeting` AI task and normalizes
 // the result into { text, tips, updatedAt }.
 
-import { nowIso } from '../shared/model.mjs';
+import { nowIso, normalizeProfile } from '../shared/model.mjs';
 import { stripPhotoForAI } from '../resume/rules.mjs';
 
 export const GREETING_SYSTEM_PROMPT = [
@@ -10,11 +10,45 @@ export const GREETING_SYSTEM_PROMPT = [
   '返回格式：{"text":"","tips":[]}。',
   '要求：',
   '1. text 是 3–5 句自然、礼貌、简洁的中文打招呼话术，包含候选人称呼/姓名、目标岗位与公司、与岗位最匹配的 1–2 项真实技能或经历，以及期待沟通的结尾。',
-  '2. 严禁编造简历中不存在的经历、技能、公司、学历或数据；只能使用 profile 中已有的信息。',
+  '2. 经历表述只能来自传入 profile 的 items、basic.summary、skills 与 skillLines；严禁编造 profile 中不存在的经历、技能、公司、学历或数据，也严禁把岗位 JD 中的职责、任职要求、技能或条件改写为个人已经具备的经历/能力（例如不得把 JD 的“负责…”“熟悉…”写成“我曾…”“我具备…”）。',
   '3. 如果岗位要求与简历存在差距，不要声称自己具备，可在 tips 中提示如何准备。',
   '4. tips 是 3–5 条中文发送建议，具体且可执行。',
-  '5. 全部使用简体中文（技能名可保留英文）。'
+  '5. text 中不得提及候选人的城市/所在地、求职意向/期望岗位/期望工作地点（不要写“目前在XX”“期望在XX工作”“求职意向是XX”等）；profile 的 location/title 仅用于内部理解，不得出现在话术中。',
+  '6. 全部使用简体中文（技能名可保留英文）。'
 ].join('\n');
+
+function nonEmptyText(value) {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
+function nonEmptyList(value) {
+  return Array.isArray(value) && value.length > 0;
+}
+
+/**
+ * D1 读时字段级合并（纯函数，不落盘、不修改入参）：
+ * - 身份 name/phone/email：profile 非空值覆盖所选来源；
+ * - 城市/求职意向 location/title：profile 非空优先，空则保留来源值；
+ * - 经历 items/skills/skillLines/summary：所选来源非空优先，空则回退 profile。
+ */
+export function mergeGreetingProfile(sourceProfile, profile) {
+  const source = normalizeProfile(sourceProfile || {});
+  const base = normalizeProfile(profile || {});
+  const basic = { ...source.basic };
+  for (const field of ['name', 'phone', 'email', 'location', 'title']) {
+    if (nonEmptyText(base.basic[field])) basic[field] = base.basic[field];
+  }
+  if (!nonEmptyText(source.basic.summary) && nonEmptyText(base.basic.summary)) {
+    basic.summary = base.basic.summary;
+  }
+  return {
+    ...source,
+    basic,
+    items: nonEmptyList(source.items) ? source.items : base.items,
+    skills: nonEmptyList(source.skills) ? source.skills : base.skills,
+    skillLines: nonEmptyList(source.skillLines) ? source.skillLines : base.skillLines
+  };
+}
 
 function truncateJson(value, max = 6000) {
   let json = '';
@@ -115,4 +149,53 @@ export async function generateGreeting({ ai, job, profile } = {}) {
   return normalizeGreeting(result, { job: safeJob, profile: safeProfile });
 }
 
-export default { generateGreeting, normalizeGreeting, GREETING_SYSTEM_PROMPT, buildGreetingUserPrompt };
+export const REVISE_GREETING_SYSTEM_PROMPT = [
+  '你是一名中文求职沟通顾问，负责在候选人当前打招呼话术草稿的基础上，按用户给出的修改要求改写。',
+  '任务：根据岗位信息（job）、候选人经历（profile）、当前稿（currentText）与修改要求（instruction），只返回一个 JSON 对象，不要输出解释或 Markdown。',
+  '返回格式：{"text":"","tips":[]}。',
+  '要求：',
+  '1. 必须基于当前稿改写，保留当前稿中已有的事实；严格按修改要求调整语气、长度或侧重点。',
+  '2. 经历表述只能来自传入 profile 的 items、basic.summary、skills 与 skillLines；严禁编造 profile 中不存在的经历、技能、公司、学历或数据，严禁把岗位 JD 中的职责、任职要求、技能或条件改写为个人经历/能力。',
+  '3. text 保持 2–5 句自然、礼貌、简洁的中文打招呼话术。',
+  '4. tips 是 2–4 条中文建议，说明本次修改要点以及发送前需要核对的真实信息。',
+  '5. text 中不得提及候选人的城市/所在地、求职意向/期望岗位/期望工作地点；profile 的 location/title 不得出现在话术中。',
+  '6. 全部使用简体中文（技能名可保留英文）。'
+].join('\n');
+
+export function buildReviseGreetingUserPrompt(job, profile, currentText, instruction) {
+  return [
+    '请基于当前话术草稿，按修改要求改写后返回 JSON。',
+    '--- 岗位信息（job）---',
+    truncateJson(job, 3000),
+    '--- 候选人经历（profile）---',
+    truncateJson(stripPhotoForAI(profile), 6000),
+    '--- 当前稿（currentText）---',
+    truncateJson({ currentText: cleanText(currentText, 3000) }, 3500),
+    '--- 修改要求（instruction）---',
+    cleanText(instruction, 500) || '（无）',
+    '--- 结束 ---'
+  ].join('\n');
+}
+
+export async function reviseGreeting({ ai, job, profile, currentText, instruction } = {}) {
+  const safeJob = job && typeof job === 'object' ? job : {};
+  const safeProfile = stripPhotoForAI(profile && typeof profile === 'object' ? profile : {});
+  const draft = cleanText(currentText, 4000);
+  const instructionText = cleanText(instruction, 500);
+  const payload = { job: safeJob, profile: safeProfile, currentText: draft, instruction: instructionText };
+  const system = REVISE_GREETING_SYSTEM_PROMPT;
+  const user = buildReviseGreetingUserPrompt(safeJob, safeProfile, draft, instructionText);
+  const result = await ai.chat({ task: 'job.greeting.revise', payload, system, user });
+  return normalizeGreeting(result, { job: safeJob, profile: safeProfile });
+}
+
+export default {
+  generateGreeting,
+  reviseGreeting,
+  normalizeGreeting,
+  mergeGreetingProfile,
+  GREETING_SYSTEM_PROMPT,
+  REVISE_GREETING_SYSTEM_PROMPT,
+  buildGreetingUserPrompt,
+  buildReviseGreetingUserPrompt
+};

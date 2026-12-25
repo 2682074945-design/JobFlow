@@ -19,15 +19,16 @@ export const VISION_SYSTEM_PROMPT = [
 
 export const VISION_USER_PROMPT = [
   '请识别这张图片中的简历内容，并结构化输出 JSON，输出格式必须为：',
-  '{"profile":{"basic":{"name":"","title":"","email":"","phone":"","location":"","summary":""},"skills":["技能"],"items":[{"type":"education","title":"专业或项目/岗位名称","org":"学校或公司","role":"学历或岗位角色","start":"2019.09","end":"2023.06","bullets":["图片中的原文要点"],"tags":[]}]}}',
+  '{"profile":{"basic":{"name":"","title":"","email":"","phone":"","location":"","summary":""},"customFields":[{"label":"","value":""}],"skills":["技能"],"items":[{"type":"education","title":"专业或项目/岗位名称","org":"学校或公司","role":"学历或岗位角色","start":"2019.09","end":"2023.06","bullets":["图片中的原文要点"],"tags":[]}]}}',
   '规则：',
   '1. 只提取图片中真实出现的内容；图片模糊或缺失的字段一律用空字符串或空数组，不得猜测或编造。',
   '2. items.type 只能是 education（教育）、experience（工作/实习/校园经历）、project（项目）之一。',
-  '3. basic.summary 只在图片中有自我评价/个人简介时填写。',
-  '4. bullets 尽量保留图片中的原文措辞，每条一行，不要添加图片中没有的数字或成果。',
-  '5. skills 只列图片中出现过的技能或工具。',
-  '6. 日期尽量规范为 YYYY.MM 或 YYYY，结束时间可用「至今」。',
-  '7. 只返回 JSON 对象，且顶层必须包含 profile 字段。'
+  '3. 图片中的个人情况 / 基本信息 / 页头自定义字段必须逐项保留：已知字段放入 basic，其余字段（如性别、出生年月、政治面貌、籍贯等）按原顺序放入 customFields 的 label/value，不得合并或遗漏。',
+  '4. basic.summary 只在图片中有自我评价/个人简介/个人优势时填写；分条的个人优势每条一行用 \\n 保留，不得合并成一条。',
+  '5. bullets 尽量保留图片中的原文措辞，每条一行并按原顺序保留，不要添加图片中没有的数字或成果。',
+  '6. skills 只列图片中出现过的技能或工具。',
+  '7. 日期尽量规范为 YYYY.MM 或 YYYY，结束时间可用「至今」。',
+  '8. 只返回 JSON 对象，且顶层必须包含 profile 字段。'
 ].join('\n')
 
 export function buildVisionMessages({ dataUrl } = {}) {

@@ -1,5 +1,6 @@
 // JobFlow — 投递看板视图（原生 ES Module，零构建）
 // 看板/列表双视图、阶段推进（含「已发简历」绑定简历快照）、面试轮次与删除。
+import { defaultResumeIdForJob } from './jobs.js';
 
 const STAGES = ['todo', 'contacted', 'resume_sent', 'interviewing', 'offer', 'rejected'];
 const BOARD_STAGES = ['todo', 'contacted', 'resume_sent', 'interviewing', 'offer', 'rejected'];
@@ -22,7 +23,7 @@ const STAGE_BADGE = {
 const STAGE_HINTS = {
   todo: '待投递或打招呼',
   contacted: '已联系，等待对方回复',
-  resume_sent: '已发送简历，等待反馈',
+  resume_sent: '已记录发简历，等待反馈',
   interviewing: '面试进行中',
   offer: '已拿到 Offer',
   rejected: '未通过，可调整后重新推进'
@@ -82,6 +83,11 @@ function renderCard(app, job, resume, ctx, busyId) {
   const company = job && job.company ? job.company : '未知公司';
   const title = job && job.title ? job.title : '未知岗位';
   const stage = STAGES.includes(app.stage) ? app.stage : 'todo';
+  const prepareParams = new URLSearchParams();
+  if (app.jobId) prepareParams.set('jobId', app.jobId);
+  if (app.id) prepareParams.set('applicationId', app.id);
+  prepareParams.set('from', 'applications');
+  const prepareHref = `#/interview?${prepareParams.toString()}`;
   const info = boundResumeInfo(app, resume);
   const interviews = asArray(app.interviews);
   const rounds = interviews.map((it) => (it && it.round ? String(it.round) : '')).filter(Boolean);
@@ -116,6 +122,7 @@ function renderCard(app, job, resume, ctx, busyId) {
           ${stageOptions}
         </select>
         <div class="app-card-buttons">
+          <a class="btn btn-sm btn-ghost" href="${esc(prepareHref)}" data-testid="app-prepare-interview">${icon(ctx, 'interview')}<span>准备面试</span></a>
           <button type="button" class="btn btn-sm btn-ghost" data-testid="app-add-interview" data-id="${esc(app.id)}" ${disabled}>${icon(ctx, 'calendar')}<span>添加面试</span></button>
           <button type="button" class="btn btn-sm btn-danger" data-testid="app-delete" data-id="${esc(app.id)}" ${disabled} aria-label="删除「${esc(company)} · ${esc(title)}」的投递记录">${icon(ctx, 'trash')}<span>删除</span></button>
         </div>
@@ -162,6 +169,11 @@ function renderListView(apps, jobById, resumeById, ctx, busyId) {
           const interviews = asArray(app.interviews);
           const stepOptions = STAGES.map((s) => `<option value="${s}" ${s === stage ? 'selected' : ''}>${esc(STAGE_LABELS[s])}</option>`).join('');
           const disabled = busyId === app.id ? 'disabled' : '';
+          const prepareParams = new URLSearchParams();
+          if (app.jobId) prepareParams.set('jobId', app.jobId);
+          if (app.id) prepareParams.set('applicationId', app.id);
+          prepareParams.set('from', 'applications');
+          const prepareHref = `#/interview?${prepareParams.toString()}`;
           return `
             <article class="app-list-row" data-testid="app-card" data-id="${esc(app.id)}" data-job-id="${esc(app.jobId)}" data-stage="${esc(stage)}">
               <div class="app-list-main">
@@ -176,6 +188,7 @@ function renderListView(apps, jobById, resumeById, ctx, busyId) {
               <div class="app-list-side">
                 <span class="badge ${STAGE_BADGE[stage] || 'badge-muted'} app-stage-badge stage-${esc(stage)}">${esc(STAGE_LABELS[stage] || stage)}</span>
                 <select class="select app-stage-select" data-testid="app-stage-select" data-id="${esc(app.id)}" aria-label="更新「${esc(job && job.company ? job.company : '未知公司')} · ${esc(job && job.title ? job.title : '未知岗位')}」的投递阶段" ${disabled}>${stepOptions}</select>
+                <a class="btn btn-sm btn-ghost" href="${esc(prepareHref)}" data-testid="app-prepare-interview">${icon(ctx, 'interview')}<span>准备面试</span></a>
                 <button type="button" class="btn btn-sm btn-ghost" data-testid="app-add-interview" data-id="${esc(app.id)}" ${disabled}>${icon(ctx, 'calendar')}<span>添加面试</span></button>
                 <button type="button" class="btn btn-sm btn-danger" data-testid="app-delete" data-id="${esc(app.id)}" ${disabled}>${icon(ctx, 'trash')}<span>删除</span></button>
               </div>
@@ -198,7 +211,9 @@ export default {
 
     let alive = true;
     let filter = 'all';
-    let viewMode = 'board';
+    const narrowScreen = typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 720px)').matches;
+    let viewMode = narrowScreen ? 'list' : 'board';
     let busyId = '';
     let creating = false;
 
@@ -262,20 +277,23 @@ export default {
           </section>`
         : '';
 
-      const boardHtml = viewMode === 'list'
-        ? renderListView(visibleStages === BOARD_STAGES ? apps : apps.filter((app) => visibleStages.includes(app.stage)), jobById, resumeById, ctx, busyId)
-        : `<div class="applications-board" data-testid="applications-board">
-            ${visibleStages
-              .map((stage) => renderColumn(stage, apps.filter((app) => app && app.stage === stage), jobById, resumeById, ctx, busyId))
-              .join('')}
-          </div>`;
+      const hasApps = apps.length > 0;
+      const boardHtml = !hasApps
+        ? ''
+        : viewMode === 'list'
+          ? renderListView(visibleStages === BOARD_STAGES ? apps : apps.filter((app) => visibleStages.includes(app.stage)), jobById, resumeById, ctx, busyId)
+          : `<div class="applications-board" data-testid="applications-board">
+              ${visibleStages
+                .map((stage) => renderColumn(stage, apps.filter((app) => app && app.stage === stage), jobById, resumeById, ctx, busyId))
+                .join('')}
+            </div>`;
 
       container.innerHTML = `
         <div class="view-page applications-view" data-testid="applications-view">
           <header class="page-header applications-header">
             <div>
               <h1 class="page-title">投递看板</h1>
-              <p class="page-sub">管理每一次投递的进度：从待投递到拿到 Offer，发送简历时自动锁定当时的简历快照。</p>
+              <p class="page-sub">管理每一次投递的进度：从待投递到拿到 Offer；标记「已发简历」时自动锁定当时的简历快照（仅记录，不会代发）。</p>
             </div>
             <div class="applications-header-actions">
               <div class="app-view-toggle" role="group" aria-label="切换视图">
@@ -316,9 +334,9 @@ export default {
       const bodyEl = document.createElement('div');
       bodyEl.className = 'app-modal-form';
       bodyEl.innerHTML = `
-        <p class="muted app-modal-hint">${esc(job ? `${job.company || '目标公司'} · ${job.title || '岗位'}` : '该投递')} 进入「已发简历」前需要绑定一份简历。系统会锁定发送时的简历快照，之后修改原简历不会影响这条投递记录。</p>
+        <p class="muted app-modal-hint">${esc(job ? `${job.company || '目标公司'} · ${job.title || '岗位'}` : '该投递')} 标记为「已发简历」前需要绑定本次发送的简历。系统只在本机记录并锁定发送时的简历快照，不会替你发送简历；之后修改原简历不会影响这条投递记录。</p>
         <div class="field">
-          <label class="label" for="app-resume-pick">选择要发送的简历</label>
+          <label class="label" for="app-resume-pick">选择本次已发送的简历</label>
           <select id="app-resume-pick" class="select" data-testid="app-resume-pick">
             ${resumes
               .map(
@@ -331,11 +349,11 @@ export default {
       let choice = null;
       try {
         choice = await ctx.modal({
-          title: '绑定并发送简历',
+          title: '记录「已发简历」并绑定简历快照',
           body: bodyEl,
           actions: [
             { label: '取消', value: null, kind: 'ghost' },
-            { label: '确认发送', value: 'confirm', kind: 'primary', testid: 'app-resume-confirm' }
+            { label: '确认记录已发简历', value: 'confirm', kind: 'primary', testid: 'app-resume-confirm' }
           ]
         });
       } catch {
@@ -455,6 +473,15 @@ export default {
           <label class="label" for="app-create-notes">备注（可选）</label>
           <textarea id="app-create-notes" class="textarea" rows="2" data-testid="app-create-notes" placeholder="如：内推渠道、意向城市等"></textarea>
         </div>`;
+      const jobSelect = bodyEl.querySelector('[data-testid="app-create-job"]');
+      const resumeSelect = bodyEl.querySelector('[data-testid="app-create-resume"]');
+      function preselectResume() {
+        const job = available.find((item) => item.id === jobSelect.value);
+        resumeSelect.value = defaultResumeIdForJob(job, resumes);
+      }
+      preselectResume();
+      jobSelect.addEventListener('change', preselectResume);
+
       let choice = null;
       try {
         choice = await ctx.modal({
@@ -470,11 +497,9 @@ export default {
       }
       if (!alive || choice !== 'confirm') return;
 
-      const jobSelect = bodyEl.querySelector('[data-testid="app-create-job"]');
-      const resumeSelect = bodyEl.querySelector('[data-testid="app-create-resume"]');
       const notesEl = bodyEl.querySelector('[data-testid="app-create-notes"]');
-      const jobId = jobSelect ? String(jobSelect.value || '') : '';
-      const resumeId = resumeSelect ? String(resumeSelect.value || '') : '';
+      const jobId = jobSelect.value;
+      const resumeId = resumeSelect.value;
       const notes = notesEl ? String(notesEl.value || '').trim() : '';
       if (!jobId) {
         if (ctx.toast) ctx.toast('请选择要投递的岗位', 'error');

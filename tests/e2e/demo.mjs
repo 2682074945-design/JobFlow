@@ -35,6 +35,7 @@ const ALLOWED_EXACT = new Set([
   '/styles.css',
   '/demo-flag.js',
   '/demo-data.json',
+  '/lang-switch.js',
 ]);
 
 function isAllowedStaticPath(pathname) {
@@ -117,7 +118,9 @@ export async function runDemoScenario({ browser, reporter, root }) {
   let staticServer = null;
   let context = null;
   const docsDir = path.join(root, 'docs');
+  const zhDocsDir = path.join(root, 'docs', 'zh');
   const demoDataPath = path.join(root, 'examples', 'demo-data.json');
+  const enDemoDataPath = path.join(root, 'examples', 'demo-data.en.json');
   const NEW_JD = [
     '岗位：AI 产品经理（演示新增）',
     '公司：示例未来科技有限公司',
@@ -161,16 +164,24 @@ export async function runDemoScenario({ browser, reporter, root }) {
       }
       const built = fs.readFileSync(path.join(docsDir, 'index.html'), 'utf8');
       assert.ok(built.includes('demo-flag.js'), 'docs/index.html 未注入 demo-flag.js');
+      assert.ok(built.includes('i18n-en.js'), 'docs/index.html 未注入 i18n-en.js');
       assert.equal(
         fs.readFileSync(path.join(docsDir, 'demo-data.json'), 'utf8'),
+        fs.readFileSync(enDemoDataPath, 'utf8'),
+        'docs/demo-data.json 应与 examples/demo-data.en.json 一致'
+      );
+      const zhBuilt = fs.readFileSync(path.join(zhDocsDir, 'index.html'), 'utf8');
+      assert.ok(zhBuilt.includes('demo-flag.js'), 'docs/zh/index.html 未注入 demo-flag.js');
+      assert.equal(
+        fs.readFileSync(path.join(zhDocsDir, 'demo-data.json'), 'utf8'),
         fs.readFileSync(demoDataPath, 'utf8'),
-        'docs/demo-data.json 与 examples/demo-data.json 不一致'
+        'docs/zh/demo-data.json 应与 examples/demo-data.json 一致'
       );
     });
     if (scenario.failed) return;
 
     const demoData = JSON.parse(fs.readFileSync(demoDataPath, 'utf8'));
-    staticServer = await startStaticServer(docsDir);
+    staticServer = await startStaticServer(zhDocsDir);
     const baseUrl = staticServer.baseUrl;
 
     context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'zh-CN' });
@@ -241,6 +252,7 @@ export async function runDemoScenario({ browser, reporter, root }) {
           const n = await countOf(page, '[data-testid="resume-item"]');
           assert.ok(n >= 3, `应显示 3 个简历版本，实际 ${n}`);
           await waitVisible(page, '[data-testid="resume-upload-btn"]');
+          await page.locator('[data-testid="toggle-layout-panel"]').click();
           await waitVisible(page, '[data-testid="layout-font-size"]');
           await page.waitForFunction(() => {
             const img = document.querySelector('#resume-preview .resume-photo');
@@ -297,10 +309,16 @@ export async function runDemoScenario({ browser, reporter, root }) {
           const listText = await page.locator('[data-testid="job-list"]').innerText();
           assert.ok(listText.includes('澄光智能'), '岗位列表应包含示例岗位');
           await waitVisible(page, '[data-testid="plugin-panel"]');
+          await waitVisible(page, '[data-testid="plugin-job-count"]');
+          assert.equal(await page.locator('[data-testid="plugin-panel"]').getAttribute('data-placement'), 'top', '演示站历史导入未连接时首次引导应在顶部');
+          const demoSummary = await page.locator('[data-testid="plugin-panel"] summary').innerText();
+          assert.ok(demoSummary.includes('历史导入') && demoSummary.includes('查看安装'), `演示站历史导入摘要应简洁，实际：${demoSummary}`);
+          await page.locator('[data-testid="plugin-panel"] summary').click();
           await waitVisible(page, '[data-testid="plugin-workbench-url"]');
           const workbenchUrl = (await page.locator('[data-testid="plugin-workbench-url"]').innerText()).trim();
           assert.equal(workbenchUrl, baseUrl, `演示站插件面板工作台地址应为当前站点 origin，实际：${workbenchUrl}`);
-          await waitVisible(page, '[data-testid="plugin-job-count"]');
+          assert.ok((await page.locator('[data-testid="plugin-panel"]').innerText()).includes('不代表当前浏览器扩展在线'), '演示站历史导入不得冒充实时在线');
+          await page.locator('[data-testid="plugin-panel"] summary').click();
         },
       },
       {
@@ -420,6 +438,9 @@ export async function runDemoScenario({ browser, reporter, root }) {
     /* ------------------------------ 2b2. 证件照上传与刷新持久化（演示模式） ------------------------------ */
     await scenario.step('演示交互：上传证件照并保存 → 刷新后头像仍在', async () => {
       const errStart = errors.length;
+      const pane = page.locator('[data-testid="resume-inline-editor-pane"]');
+      if (!(await pane.isVisible().catch(() => false))) await page.locator('[data-testid="toggle-split-editor"]').click();
+      await page.locator('.resume-inline-editor-pane [data-action="profile-tab"][data-tab="basic"]').click();
       await page.waitForSelector('[data-testid="profile-photo-file"]', { state: 'attached', timeout: 10000 });
       const originalSrc = await page.evaluate(() => {
         const img = document.querySelector('[data-testid="profile-photo-preview"]');
@@ -469,32 +490,34 @@ export async function runDemoScenario({ browser, reporter, root }) {
     if (scenario.failed) return;
 
     /* ------------------------------ 2c. 岗位截图上传（演示模式） ------------------------------ */
-    await scenario.step('演示交互：岗位面板可见，上传岗位截图提示演示模式限制', async () => {
+    await scenario.step('演示交互：岗位面板折叠为一行，演示模式截图识别入口禁用并说明替代路径', async () => {
       const errStart = errors.length;
       await page.locator('[data-testid="nav-jobs"]').click();
       await waitVisible(page, '[data-testid="jobs-view"]');
       await waitVisible(page, '[data-testid="plugin-panel"]');
-      await waitVisible(page, '[data-testid="plugin-workbench-url"]');
       await waitVisible(page, '[data-testid="plugin-job-count"]');
-      const uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jobflow-demo-jobshot-'));
-      const pngFile = path.join(uploadDir, '演示岗位截图.png');
-      fs.writeFileSync(pngFile, Buffer.from(TINY_PNG_BASE64, 'base64'));
-      try {
-        const draftJd = '演示模式截图上传前的岗位 JD 草稿';
-        await page.locator('[data-testid="job-add-text"]').fill(draftJd);
-        await page.locator('[data-testid="job-screenshot-file"]').setInputFiles(pngFile);
-        await waitForText(page, '[data-testid="job-screenshot-status"]', /演示模式不支持岗位截图识别/);
-        const statusText = (await page.locator('[data-testid="job-screenshot-status"]').innerText()).trim();
-        assert.ok(
-          statusText.includes('qwen-vl-plus') && statusText.includes('浏览器插件'),
-          `演示模式岗位截图提示应包含配置说明与替代方案，实际：${statusText}`
-        );
-        const toastText = await page.evaluate(() => Array.from(document.querySelectorAll('[data-testid="toast"]')).map((el) => el.textContent || '').join(' | '));
-        assert.ok(/演示模式不支持岗位截图识别/.test(toastText), `应通过 toast 展示演示模式限制提示，实际：${toastText}`);
-        assert.equal(await page.locator('[data-testid="job-add-text"]').inputValue(), draftJd, '演示模式截图失败后不应清空原 JD 草稿');
-      } finally {
-        try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* ignore */ }
-      }
+      assert.equal(await page.locator('[data-testid="plugin-panel"]').getAttribute('data-placement'), 'top', '演示站首次/历史导入顶部简洁可展开');
+      assert.equal(
+        await page.locator('[data-testid="plugin-workbench-url"]').isVisible(),
+        false,
+        '演示站插件安装说明默认折叠，不挤占岗位首屏'
+      );
+      await page.locator('[data-testid="plugin-panel"] summary').click();
+      await waitVisible(page, '[data-testid="plugin-workbench-url"]');
+      const pluginText = await page.locator('[data-testid="plugin-panel"]').innerText();
+      assert.ok(pluginText.includes('侧边栏顶部连接状态'), '插件说明应指向侧边栏真实设置入口');
+      assert.equal(pluginText.includes('插件弹窗右上角'), false, '不应再指向不存在的插件弹窗');
+      await page.locator('[data-testid="plugin-panel"] summary').click();
+
+      const draftJd = '演示模式截图上传前的岗位 JD 草稿';
+      await page.locator('[data-testid="job-add-text"]').fill(draftJd);
+      const shotBtn = page.locator('[data-testid="job-screenshot-btn"]');
+      assert.equal(await shotBtn.isDisabled(), true, '演示模式截图识别按钮应为禁用状态');
+      assert.equal(await page.locator('[data-testid="job-screenshot-file"]').isDisabled(), true, '演示模式截图文件输入应禁用');
+      await waitForText(page, '[data-testid="job-screenshot-status"]', /演示模式暂不支持截图识别/);
+      const hintText = (await page.locator('[data-testid="job-screenshot-hint"]').innerText()).trim();
+      assert.ok(hintText.includes('粘贴 JD') && hintText.includes('浏览器扩展'), `演示模式截图入口应说明替代方案，实际：${hintText}`);
+      assert.equal(await page.locator('[data-testid="job-add-text"]').inputValue(), draftJd, '演示模式截图入口禁用后不应清空原 JD 草稿');
       assertNoNewErrors(errors, errStart, '演示站岗位截图');
     });
     if (scenario.failed) return;
@@ -532,6 +555,18 @@ export async function runDemoScenario({ browser, reporter, root }) {
       await waitVisible(page, '[data-testid="job-greeting-text"]', 10000);
       const greeting = (await page.locator('[data-testid="job-greeting-text"]').innerText()).trim();
       assert.ok(greeting.length >= 10, `打招呼话术内容过短：${greeting}`);
+      assert.ok(!greeting.includes('杭州'), `演示话术正文不得提及城市/所在地：${greeting}`);
+      const demoJobItem = page.locator('[data-testid="job-item"]', { hasText: NEW_COMPANY }).first();
+      await demoJobItem.locator('[data-testid="job-greeted-badge"]').waitFor({ state: 'visible', timeout: 8000 });
+      assert.equal((await demoJobItem.locator('[data-testid="job-greeted-badge"]').innerText()).trim(), '已发送打招呼语');
+      await demoJobItem.locator('[data-testid="job-greeting-undo"]').click();
+      await page.waitForFunction((company) => {
+        const items = Array.from(document.querySelectorAll('[data-testid="job-item"]'));
+        const item = items.find((el) => (el.textContent || '').includes(company));
+        return Boolean(item && !item.querySelector('[data-testid="job-greeted-badge"]'));
+      }, NEW_COMPANY, { timeout: 8000 });
+      await page.locator('[data-testid="job-greeting"]').click();
+      await demoJobItem.locator('[data-testid="job-greeted-badge"]').waitFor({ state: 'visible', timeout: 8000 });
       assertNoNewErrors(errors, errStart, '演示站模拟 AI');
     });
     if (scenario.failed) return;

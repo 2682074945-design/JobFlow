@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "profile": {
+    "basic": {
+      "name": "旧版用户",
+      "title": "产品经理",
+      "email": "legacy.user@example.com",
+      "phone": "13800000000",
+      "location": "南京",
+      "summary": "旧版 schemaVersion=1 数据。"
+    },
+    "skills": [],
+    "items": []
+  },
+  "resumes": [],
+  "jobs": [],
+  "applications": [],
+  "interviews": [],
+  "reviews": []
+}

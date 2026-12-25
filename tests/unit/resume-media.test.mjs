@@ -272,7 +272,12 @@ test('AI 媒体工具：stripPhotoForAI 去除 profile/简历包装中的 photo�
   )
   assert.equal(overridden.basic.photo, PHOTO_PNG)
   assert.deepEqual(overridden.layout, LAYOUT_CUSTOM)
-  assert.equal(overridden.basic.name, 'AI 返回')
+  // P2-1 修复：页头身份字段以原文为准，AI 返回的姓名等身份改写不得生效
+  assert.equal(overridden.basic.name, source.basic.name)
+  assert.equal(overridden.basic.title, source.basic.title)
+  assert.equal(overridden.basic.email, source.basic.email)
+  assert.equal(overridden.basic.phone, source.basic.phone)
+  assert.equal(overridden.basic.location, source.basic.location)
 })
 
 test('mock AI: resume.optimize / resume.tailor 输出深拷贝保留 photo 与 layout', () => {

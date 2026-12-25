@@ -1,20 +1,27 @@
 {
   "manifest_version": 3,
   "name": "JobFlow 岗位采集助手",
-  "version": "2.1.0",
-  "description": "在求职网站手动读取当前岗位信息，确认后保存到本地 JobFlow 工作台（可配置任意本机端口/地址），并查看工作台连接状态、最近从插件保存的岗位与投递概况。不接触 API Key，不自动发送消息或投递。",
+  "version": "3.0.0",
+  "description": "JobFlow 岗位助手（Chrome 右侧常驻侧边栏）：读取当前招聘岗位、核对补全并自动同步到本地工作台，基于所选简历由工作台代理生成或按要求改写打招呼话术，记录求职进度。不读取 API Key，不自动投递或发送消息。",
   "permissions": [
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "sidePanel",
+    "clipboardWrite"
   ],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*",
     "https://www.zhipin.com/*"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
-    "default_title": "JobFlow 岗位采集",
-    "default_popup": "popup.html"
+    "default_title": "打开 JobFlow 岗位助手侧边栏"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
   }
 }

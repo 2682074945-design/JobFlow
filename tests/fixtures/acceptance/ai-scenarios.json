@@ -1,0 +1,595 @@
+{
+  "fixtureId": "acceptance-ai-scenarios-v1",
+  "sanitized": true,
+  "contract": "W0/契约.md v1.0",
+  "scenarios": [
+    {
+      "id": "valid-document",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": true,
+      "expected": {
+        "status": 200,
+        "source": "local",
+        "offline": true,
+        "noStoreWrite": true,
+        "layoutUnchanged": true
+      }
+    },
+    {
+      "id": "valid-experience",
+      "skillId": "S03",
+      "scope": {
+        "kind": "item",
+        "itemId": "item_xinghe"
+      },
+      "offline": true,
+      "expected": {
+        "status": 200,
+        "onlyScopeChanged": true,
+        "otherItemsEqual": true
+      }
+    },
+    {
+      "id": "valid-cross-sentence",
+      "skillId": "S04",
+      "scope": {
+        "kind": "range",
+        "segments": [
+          {
+            "targetId": "summary:1",
+            "start": 0,
+            "end": 25,
+            "quote": "推动需求落地，主导 3 次版本迭代并沉淀评测规则。",
+            "prefix": "",
+            "suffix": "",
+            "occurrence": 0
+          }
+        ]
+      },
+      "offline": true,
+      "expected": {
+        "status": 200,
+        "onlySelectionChanged": true,
+        "outsideEqual": true
+      }
+    },
+    {
+      "id": "valid-duplicate-occurrence",
+      "skillId": "S04",
+      "scope": {
+        "kind": "range",
+        "segments": [
+          {
+            "targetId": "item:item_xinghe:bullets:2",
+            "start": 4,
+            "end": 10,
+            "quote": "推动需求落地",
+            "prefix": "核心成果",
+            "suffix": "，覆盖 3 个校区",
+            "occurrence": 0
+          }
+        ]
+      },
+      "offline": true,
+      "expected": {
+        "status": 200,
+        "onlyTargetOccurrenceChanged": true,
+        "otherFourUnchanged": true
+      }
+    },
+    {
+      "id": "wrong-duplicate-occurrence",
+      "skillId": "S04",
+      "scope": {
+        "kind": "range",
+        "segments": [
+          {
+            "targetId": "item:item_xinghe:bullets:2",
+            "start": 4,
+            "end": 10,
+            "quote": "推动需求落地",
+            "prefix": "核心成果",
+            "suffix": "，覆盖 3 个校区",
+            "occurrence": 0
+          }
+        ]
+      },
+      "offline": false,
+      "mock": {
+        "type": "patch",
+        "edits": [
+          {
+            "targetId": "summary:1",
+            "start": 0,
+            "end": 6,
+            "value": "落地需求"
+          }
+        ]
+      },
+      "expected": {
+        "status": 422,
+        "errorCode": [
+          "OUT_OF_SCOPE",
+          "AI_SCOPE_VIOLATION"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "ambiguous-same-line",
+      "skillId": "S04",
+      "scope": {
+        "kind": "range",
+        "segments": [
+          {
+            "targetId": "customsec:sec_campus:line:0",
+            "start": 0,
+            "end": 4,
+            "quote": "校园",
+            "occurrence": 0
+          }
+        ]
+      },
+      "offline": true,
+      "expected": {
+        "status": 409,
+        "errorCode": [
+          "ANCHOR_AMBIGUOUS",
+          "ANCHOR_INVALID"
+        ],
+        "note": "测试用内容构造同词多次且无上下文消歧"
+      }
+    },
+    {
+      "id": "locked-skip-whole",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "locks": [
+        {
+          "id": "lock_sel_bullet1",
+          "kind": "range",
+          "anchor": {
+            "kind": "range",
+            "segments": [
+              {
+                "targetId": "item:item_xinghe:bullets:1",
+                "start": 0,
+                "end": 6,
+                "quote": "推动需求落地",
+                "prefix": "",
+                "suffix": "，将人工录入耗时",
+                "occurrence": 0
+              }
+            ]
+          },
+          "origin": "explicit"
+        }
+      ],
+      "options": {
+        "filterLocked": true
+      },
+      "offline": false,
+      "mock": {
+        "type": "patch",
+        "edits": [
+          {
+            "targetId": "item:item_xinghe:bullets:1",
+            "start": 0,
+            "end": 6,
+            "value": "主导需求落地"
+          },
+          {
+            "targetId": "item:item_xinghe:bullets:0",
+            "start": 0,
+            "end": 6,
+            "value": "负责错题本需求调研"
+          }
+        ]
+      },
+      "expected": {
+        "status": 200,
+        "filterLocked": true,
+        "skippedLockedMin": 1,
+        "lockedContentExact": true,
+        "nonLockedApplied": true
+      }
+    },
+    {
+      "id": "locked-reject-local",
+      "skillId": "S04",
+      "scope": {
+        "kind": "range",
+        "segments": [
+          {
+            "targetId": "item:item_xinghe:bullets:1",
+            "start": 0,
+            "end": 6,
+            "quote": "推动需求落地",
+            "prefix": "",
+            "suffix": "，将人工录入耗时",
+            "occurrence": 0
+          }
+        ]
+      },
+      "locks": [
+        {
+          "id": "lock_sel_bullet1",
+          "kind": "range",
+          "anchor": {
+            "kind": "range",
+            "segments": [
+              {
+                "targetId": "item:item_xinghe:bullets:1",
+                "start": 0,
+                "end": 6,
+                "quote": "推动需求落地",
+                "prefix": "",
+                "suffix": "，将人工录入耗时",
+                "occurrence": 0
+              }
+            ]
+          },
+          "origin": "manual-edit"
+        }
+      ],
+      "options": {
+        "filterLocked": false
+      },
+      "offline": false,
+      "mock": {
+        "type": "patch",
+        "edits": [
+          {
+            "targetId": "item:item_xinghe:bullets:1",
+            "start": 0,
+            "end": 6,
+            "value": "主导需求落地"
+          }
+        ]
+      },
+      "expected": {
+        "status": 409,
+        "errorCode": [
+          "LOCKED_CONTENT",
+          "AI_LOCK_VIOLATION"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "out-of-scope-extra-section",
+      "skillId": "S03",
+      "scope": {
+        "kind": "item",
+        "itemId": "item_xinghe"
+      },
+      "offline": false,
+      "mock": {
+        "type": "patch",
+        "edits": [
+          {
+            "targetId": "summary:1",
+            "start": 0,
+            "end": 6,
+            "value": "落地需求"
+          }
+        ]
+      },
+      "expected": {
+        "status": 422,
+        "errorCode": [
+          "OUT_OF_SCOPE",
+          "AI_SCOPE_VIOLATION"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "fact-fabrication",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "candidate",
+        "mutate": "fabricate_org_skill"
+      },
+      "expected": {
+        "status": 422,
+        "errorCode": [
+          "FACT_VIOLATION",
+          "AI_FACT_VIOLATION"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "jd-as-experience",
+      "skillId": "S03",
+      "scope": {
+        "kind": "item",
+        "itemId": "item_xinghe"
+      },
+      "jobId": "job_ai_pm",
+      "offline": false,
+      "mock": {
+        "type": "candidate",
+        "mutate": "jd_as_experience"
+      },
+      "expected": {
+        "status": 422,
+        "errorCode": [
+          "FACT_VIOLATION",
+          "AI_FACT_VIOLATION",
+          "AI_JD_AS_EXPERIENCE"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "format-loss",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "candidate",
+        "mutate": "strip_format_roles"
+      },
+      "expected": {
+        "status": 422,
+        "errorCode": [
+          "FORMAT_LOST",
+          "AI_FORMAT_LOST"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "link-tamper",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "candidate",
+        "mutate": "remove_links"
+      },
+      "expected": {
+        "status": 422,
+        "errorCode": [
+          "PROTECTED_FIELD",
+          "LINK_WOULD_BE_LOST",
+          "AI_LINK_LOST"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "no-change",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "candidate",
+        "mutate": "same"
+      },
+      "expected": {
+        "status": 200,
+        "statusValue": "no_change",
+        "hasRealChange": false,
+        "noRisks": true,
+        "oneLineHint": true,
+        "noStoreWrite": true
+      }
+    },
+    {
+      "id": "timeout",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "timeout"
+      },
+      "expected": {
+        "status": 504,
+        "errorCode": [
+          "AI_TIMEOUT"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "malformed-json",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "raw",
+        "body": "not json {oops"
+      },
+      "expected": {
+        "status": 502,
+        "errorCode": [
+          "AI_BAD_JSON",
+          "AI_BAD_RESPONSE"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "empty-response",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": false,
+      "mock": {
+        "type": "raw",
+        "body": ""
+      },
+      "expected": {
+        "status": 502,
+        "errorCode": [
+          "AI_BAD_RESPONSE",
+          "AI_BAD_JSON"
+        ],
+        "applied": false
+      }
+    },
+    {
+      "id": "stale-revision",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "resumeId": "res_master",
+      "baseRevision": 1,
+      "offline": true,
+      "expected": {
+        "status": 409,
+        "errorCode": [
+          "STALE_REVISION",
+          "STALE_TARGET"
+        ],
+        "noModelCall": true
+      }
+    },
+    {
+      "id": "hash-mismatch",
+      "skillId": "S04",
+      "scope": {
+        "kind": "resume"
+      },
+      "content": "__DRAFT__",
+      "baseHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "offline": true,
+      "expected": {
+        "status": 400,
+        "errorCode": [
+          "HASH_MISMATCH",
+          "STALE_REVISION"
+        ]
+      }
+    },
+    {
+      "id": "offline-local-all",
+      "skillId": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06"
+      ],
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": true,
+      "expected": {
+        "status": 200,
+        "source": "local",
+        "offline": true,
+        "networkCalls": 0,
+        "layoutUnchangedExceptS06": true
+      }
+    },
+    {
+      "id": "s07-disabled",
+      "skillId": "S07",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": true,
+      "expected": {
+        "status": 400,
+        "errorCode": [
+          "SKILL_NOT_ENABLED"
+        ]
+      }
+    },
+    {
+      "id": "s02-job-required",
+      "skillId": "S02",
+      "scope": {
+        "kind": "resume"
+      },
+      "offline": true,
+      "expected": {
+        "status": 400,
+        "errorCode": [
+          "JOB_REQUIRED"
+        ]
+      }
+    },
+    {
+      "id": "manual-protected-skip",
+      "skillId": "S01",
+      "scope": {
+        "kind": "resume"
+      },
+      "locks": [
+        {
+          "id": "manual_edit_1",
+          "kind": "range",
+          "anchor": {
+            "kind": "range",
+            "segments": [
+              {
+                "targetId": "item:item_xinghe:bullets:1",
+                "start": 0,
+                "end": 6,
+                "quote": "推动需求落地",
+                "prefix": "",
+                "suffix": "，将人工录入耗时",
+                "occurrence": 0
+              }
+            ]
+          },
+          "origin": "manual-edit"
+        }
+      ],
+      "options": {
+        "filterLocked": true
+      },
+      "offline": false,
+      "mock": {
+        "type": "patch",
+        "edits": [
+          {
+            "targetId": "item:item_xinghe:bullets:1",
+            "start": 0,
+            "end": 6,
+            "value": "主导需求落地"
+          },
+          {
+            "targetId": "item:item_xinghe:bullets:0",
+            "start": 0,
+            "end": 6,
+            "value": "负责错题本需求调研"
+          }
+        ]
+      },
+      "expected": {
+        "status": 200,
+        "filterLocked": true,
+        "skippedLockedMin": 1,
+        "manualTextExact": true
+      }
+    }
+  ]
+}

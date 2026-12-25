@@ -48,6 +48,57 @@ function lockSnapshot(resume, at) {
   };
 }
 
+function emptyProgress() {
+  return {
+    resumeRequested: false,
+    resumeRequestedAt: null,
+    resumeSent: false,
+    resumeSentAt: null,
+    resumeReceived: false,
+    resumeReceivedAt: null,
+    interviewInvited: false,
+    interviewInvitedAt: null,
+    interviewAt: ''
+  };
+}
+
+function normalizeStoredProgress(raw) {
+  const base = emptyProgress();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+  for (const key of ['resumeRequested', 'resumeSent', 'resumeReceived', 'interviewInvited']) {
+    base[key] = raw[key] === true;
+    const atKey = `${key}At`;
+    base[atKey] = raw[atKey] === null || raw[atKey] === undefined ? null : cleanStr(raw[atKey], 60) || null;
+  }
+  base.interviewAt = cleanStr(raw.interviewAt, 80);
+  return base;
+}
+
+function parseProgressInput(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HttpError(400, 'VALIDATION_ERROR', 'progress 必须为对象');
+  }
+  const out = {};
+  for (const key of ['resumeRequested', 'resumeSent', 'resumeReceived', 'interviewInvited']) {
+    if (raw[key] === undefined) continue;
+    if (typeof raw[key] !== 'boolean') {
+      throw new HttpError(400, 'VALIDATION_ERROR', `progress.${key} 必须为布尔值`);
+    }
+    out[key] = raw[key];
+  }
+  if (raw.interviewAt !== undefined) {
+    if (raw.interviewAt !== null && typeof raw.interviewAt !== 'string') {
+      throw new HttpError(400, 'VALIDATION_ERROR', 'progress.interviewAt 必须为字符串');
+    }
+    const value = cleanStr(raw.interviewAt, 80);
+    if (value && Number.isNaN(Date.parse(value))) {
+      throw new HttpError(400, 'INVALID_TIME', '面试时间格式无效，请使用 YYYY-MM-DDTHH:mm 或 ISO 时间');
+    }
+    out.interviewAt = value;
+  }
+  return out;
+}
+
 function createLock() {
   let tail = Promise.resolve();
   return function withLock(fn) {
@@ -302,6 +353,167 @@ export function register(router, ctx = {}) {
       apps[index] = next;
       await store.setSection('applications', apps);
       return { application: next };
+    });
+  });
+
+  // 浏览器插件求职进度：按岗位汇总记录（对方索要简历 / 已发简历 / 对方确认收到 / 收到面试邀请及时间）。
+  // 仅在用户主动记录时调用；不触发任何模型，不自动发送消息或投递；阶段只做用户驱动的向前同步。
+  router.add('POST', '/api/applications/progress', async (req, res, third) => {
+    const body = await bodyOf(req);
+    const jobId = cleanStr(body.jobId, 120);
+    if (!jobId) throw new HttpError(400, 'JOB_ID_REQUIRED', '缺少岗位 ID（jobId）');
+    const input = parseProgressInput(body.progress);
+    const resumeIdInput = optionalResumeId(body.resumeId);
+
+    return withLock(async () => {
+      const jobsSection = await store.getSection('jobs');
+      const jobList = Array.isArray(jobsSection) ? jobsSection : [];
+      if (!jobList.some((job) => job && job.id === jobId)) {
+        throw new HttpError(404, 'JOB_NOT_FOUND', '岗位不存在或已被删除');
+      }
+      let resume = null;
+      if (resumeIdInput) resume = await findResumeOrThrow(resumeIdInput);
+
+      const apps = await loadApps();
+      let index = apps.findIndex((app) => app && app.jobId === jobId);
+      const now = nowIso();
+      let app;
+      if (index < 0) {
+        app = {
+          id: createId('app'),
+          jobId,
+          stage: 'todo',
+          resumeId: resume ? resume.id : null,
+          resumeSnapshot: null,
+          notes: '',
+          events: [{
+            id: createId('evt'),
+            type: 'created',
+            from: '',
+            to: 'todo',
+            at: now,
+            note: '浏览器插件记录求职进度'
+          }],
+          interviews: [],
+          progress: emptyProgress(),
+          createdAt: now,
+          updatedAt: now
+        };
+        apps.push(app);
+        index = apps.length - 1;
+      } else {
+        app = cloneJson(apps[index]);
+        if (!Array.isArray(app.events)) app.events = [];
+        if (!Array.isArray(app.interviews)) app.interviews = [];
+      }
+      if (!STAGES.includes(app.stage)) app.stage = 'todo';
+      if (!app.createdAt) app.createdAt = now;
+
+      const prev = normalizeStoredProgress(app.progress);
+      const nextProgress = { ...prev };
+      for (const key of ['resumeRequested', 'resumeSent', 'resumeReceived', 'interviewInvited']) {
+        const value = Object.prototype.hasOwnProperty.call(input, key) ? input[key] : Boolean(prev[key]);
+        const atKey = `${key}At`;
+        if (value) nextProgress[atKey] = prev[key] && prev[atKey] ? prev[atKey] : now;
+        else nextProgress[atKey] = null;
+        nextProgress[key] = value;
+      }
+      nextProgress.interviewAt = Object.prototype.hasOwnProperty.call(input, 'interviewAt')
+        ? (input.interviewAt || '')
+        : (prev.interviewAt || '');
+
+      // 简历绑定：优先使用插件当前选择的简历；已锁定的发送快照保持不变
+      let effectiveResume = resume;
+      if (!effectiveResume && app.resumeId) {
+        const resumes = await loadResumes();
+        effectiveResume = resumes.find((item) => item && item.id === app.resumeId) || null;
+      }
+      if (resume && (!app.resumeSnapshot || !prev.resumeSent)) {
+        if (!app.resumeSnapshot) app.resumeId = resume.id;
+      }
+      // 阶段镜像严格对应用户勾选：只有勾选「已发简历」才会锁定快照并推进到 resume_sent；
+      // 单独勾选「对方确认收到」只记录进度与事件，不替用户自动标记为已发/已投。
+      const needsSent = nextProgress.resumeSent;
+      if (needsSent && !app.resumeSnapshot && (resume || effectiveResume)) {
+        const lockTarget = resume || effectiveResume;
+        app.resumeId = lockTarget.id;
+        app.resumeSnapshot = lockSnapshot(lockTarget, now);
+      }
+
+      const stageOrder = ['todo', 'contacted', 'resume_sent', 'interviewing', 'offer', 'rejected'];
+      const advanceTo = (target, note) => {
+        if (app.stage === 'offer' || app.stage === 'rejected') return;
+        const currentIdx = stageOrder.indexOf(app.stage);
+        const targetIdx = stageOrder.indexOf(target);
+        if (targetIdx < 0 || currentIdx < 0 || targetIdx <= currentIdx) return;
+        app.events.push({
+          id: createId('evt'),
+          type: 'stage',
+          from: app.stage,
+          to: target,
+          at: now,
+          note
+        });
+        app.stage = target;
+      };
+
+      if (nextProgress.resumeRequested) advanceTo('contacted', '浏览器插件记录：对方索要简历');
+      const canAdvanceSent = Boolean(app.resumeSnapshot || resume || effectiveResume);
+      if (needsSent && canAdvanceSent) {
+        advanceTo('resume_sent', nextProgress.resumeSent ? '浏览器插件记录：已发简历' : '浏览器插件记录：对方确认收到简历');
+      }
+      if (nextProgress.resumeReceived && !prev.resumeReceived) {
+        app.events.push({
+          id: createId('evt'),
+          type: 'note',
+          from: app.stage,
+          to: app.stage,
+          at: now,
+          note: '浏览器插件记录：对方确认收到简历'
+        });
+      }
+
+      const existingInterviewIndex = app.interviews.findIndex(
+        (item) => item && item.source === 'extension' && item.round === '面试邀请'
+      );
+      if (nextProgress.interviewInvited) {
+        const stageBeforeInterview = app.stage;
+        advanceTo('interviewing', '浏览器插件记录：收到面试邀请');
+        if (nextProgress.interviewAt) {
+          if (existingInterviewIndex >= 0) {
+            app.interviews[existingInterviewIndex] = {
+              ...app.interviews[existingInterviewIndex],
+              at: nextProgress.interviewAt
+            };
+          } else {
+            app.interviews.push({
+              id: createId('itv'),
+              round: '面试邀请',
+              at: nextProgress.interviewAt,
+              note: '浏览器插件记录',
+              source: 'extension'
+            });
+            app.events.push({
+              id: createId('evt'),
+              type: 'interview',
+              from: stageBeforeInterview,
+              to: app.stage,
+              at: now,
+              note: `面试邀请 · ${nextProgress.interviewAt}`
+            });
+          }
+        } else if (existingInterviewIndex >= 0) {
+          app.interviews.splice(existingInterviewIndex, 1);
+        }
+      } else if (existingInterviewIndex >= 0) {
+        app.interviews.splice(existingInterviewIndex, 1);
+      }
+
+      app.progress = nextProgress;
+      app.updatedAt = now;
+      apps[index] = app;
+      await store.setSection('applications', apps);
+      return { application: app };
     });
   });
 

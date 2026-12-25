@@ -10,6 +10,7 @@ import {
   ARRAY_SECTIONS,
   emptyProfile,
   normalizeProfile,
+  hasTailoredResume,
   validateImportData,
   nowIso
 } from '../packages/shared/model.mjs'
@@ -145,6 +146,18 @@ export function createStore({ dataDir, env } = {}) {
     return { ...DEFAULT_SETTINGS, ...src }
   }
 
+  // 旧数据缺省关闭。只在有开启记录时读取简历，读取岗位本身不触发写盘。
+  function normalizeJobDefaults(jobs, resumes) {
+    if (!resumes && jobs.some((job) => job?.useTailoredResume === true)) {
+      resumes = store.getSection('resumes')
+    }
+    return jobs.map((job) => {
+      if (!job || typeof job !== 'object') return job
+      const enabled = job.useTailoredResume === true && hasTailoredResume(job, resumes)
+      return job.useTailoredResume === enabled ? job : { ...job, useTailoredResume: enabled }
+    })
+  }
+
   const store = {
     dataDir: resolvedDataDir,
     backupsDir,
@@ -154,6 +167,8 @@ export function createStore({ dataDir, env } = {}) {
       fs.mkdirSync(resolvedDataDir, { recursive: true })
       fs.mkdirSync(backupsDir, { recursive: true })
       for (const name of SECTION_NAMES) {
+        // greetingTemplates 为可选新分区：旧库启动不创建空文件，首次显式写模板时再落盘
+        if (name === 'greetingTemplates') continue
         const file = sectionPath(name)
         if (!fs.existsSync(file)) {
           atomicWriteFile(file, JSON.stringify(defaultSectionValue(name), null, 2) + '\n')
@@ -171,6 +186,7 @@ export function createStore({ dataDir, env } = {}) {
       if (value === undefined || value === null) return defaultSectionValue(name)
       if (name === 'profile') return normalizeProfile(value)
       if (!Array.isArray(value)) return []
+      if (name === 'jobs') return normalizeJobDefaults(value)
       return value
     },
 
@@ -187,9 +203,16 @@ export function createStore({ dataDir, env } = {}) {
           err.code = 'VALIDATION_ERROR'
           throw err
         }
-        toWrite = value
+        toWrite = name === 'jobs' ? normalizeJobDefaults(value) : value
       }
       atomicWriteFile(sectionPath(name), JSON.stringify(toWrite, null, 2) + '\n')
+      // 删除或改绑后持久关闭，避免简历重新关联时意外恢复预选。保留定制记录 ID。
+      if (name === 'resumes') {
+        const jobs = readJsonOrUndefined(sectionPath('jobs'))
+        if (Array.isArray(jobs) && jobs.some((job) => job?.useTailoredResume === true && !hasTailoredResume(job, toWrite))) {
+          atomicWriteFile(sectionPath('jobs'), JSON.stringify(normalizeJobDefaults(jobs, toWrite), null, 2) + '\n')
+        }
+      }
       return toWrite
     },
 
@@ -249,7 +272,8 @@ export function createStore({ dataDir, env } = {}) {
         jobs: [],
         applications: [],
         interviews: [],
-        reviews: []
+        reviews: [],
+        greetingTemplates: store.getSection('greetingTemplates')
       }
       for (const name of ARRAY_SECTIONS) {
         out[name] = store.getSection(name)
@@ -272,6 +296,10 @@ export function createStore({ dataDir, env } = {}) {
       store.setSection('profile', data.profile)
       for (const name of ARRAY_SECTIONS) {
         store.setSection(name, Array.isArray(data[name]) ? data[name] : [])
+      }
+      // 可选新分区：仅当导入数据显式包含模板分区时才落盘；旧备份缺省不新建文件、不改写其他业务文件
+      if (Array.isArray(data.greetingTemplates)) {
+        store.setSection('greetingTemplates', data.greetingTemplates)
       }
 
       return {

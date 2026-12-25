@@ -3,6 +3,8 @@
 import path from 'node:path'
 import { HttpError } from './http-utils.mjs'
 import { IMAGE_EXT_MIME } from '../packages/resume/vision.mjs'
+import { extractPhotoCandidatesForFile, photoResultFromCandidates } from './photo-extract.mjs'
+import { extractPdfLayout } from './pdf-layout.mjs'
 
 const TEXT_EXTS = new Set(['.txt', '.md', '.markdown', '.json', '.text'])
 const SUPPORTED_EXTS = new Set([...TEXT_EXTS, '.docx', '.pdf'])
@@ -95,45 +97,8 @@ async function extractDocxText(buffer) {
 }
 
 async function extractPdfText(buffer) {
-  let pdfjs
   try {
-    pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  } catch (err) {
-    throw new HttpError(422, 'PARSE_FAILED', `PDF 解析组件不可用：${err && err.message ? err.message : '未知错误'}`)
-  }
-  let doc = null
-  try {
-    const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)
-    const loadingTask = pdfjs.getDocument({
-      data,
-      useWorkerFetch: false,
-      isEvalSupported: false,
-      disableFontFace: true,
-      useSystemFonts: false,
-      verbosity: 0
-    })
-    doc = await loadingTask.promise
-    const pages = []
-    const numPages = Math.min(doc.numPages || 0, 60)
-    for (let i = 1; i <= numPages; i += 1) {
-      const page = await doc.getPage(i)
-      const content = await page.getTextContent()
-      const items = Array.isArray(content && content.items) ? content.items : []
-      let pageText = ''
-      for (const item of items) {
-        const str = item && typeof item.str === 'string' ? item.str : ''
-        pageText += str
-        if (item && item.hasEOL) pageText += '\n'
-      }
-      pages.push(pageText)
-    }
-    try {
-      await doc.destroy()
-    } catch {
-      // ignore
-    }
-    doc = null
-    return pages.join('\n')
+    return await extractPdfLayout(buffer)
   } catch (err) {
     if (err instanceof HttpError) throw err
     const name = err && err.name ? err.name : ''
@@ -142,14 +107,6 @@ async function extractPdfText(buffer) {
     }
     const msg = err && err.message ? String(err.message).slice(0, 140) : '未知错误'
     throw new HttpError(422, 'PARSE_FAILED', `PDF 文件解析失败，请确认文件未损坏：${msg}`)
-  } finally {
-    if (doc) {
-      try {
-        doc.destroy()
-      } catch {
-        // ignore
-      }
-    }
   }
 }
 
@@ -168,6 +125,9 @@ export async function extractResumeText({ filename, text, base64 } = {}) {
   const ext = safeName ? path.extname(safeName).toLowerCase() : ''
   let displayName = safeName || (hasBase64 ? 'resume.txt' : 'pasted.txt')
   let extracted = ''
+  let plainText = ''
+  let pdfLayout = null
+  let buffer = null
 
   if (hasText && !hasBase64) {
     // 直接粘贴的文本：不限制扩展名（前端可能沿用原文件名）
@@ -183,16 +143,19 @@ export async function extractResumeText({ filename, text, base64 } = {}) {
     if (!hasBase64) {
       throw new HttpError(400, 'EMPTY_CONTENT', '请提供文件内容（base64）')
     }
-    const buffer = decodeBase64(base64)
+    buffer = decodeBase64(base64)
     if (TEXT_EXTS.has(effectiveExt)) {
       extracted = buffer.toString('utf8')
     } else if (effectiveExt === '.docx') {
       extracted = await extractDocxText(buffer)
     } else if (effectiveExt === '.pdf') {
-      extracted = await extractPdfText(buffer)
+      pdfLayout = await extractPdfText(buffer)
+      extracted = pdfLayout.formattedText || pdfLayout.text || ''
+      plainText = pdfLayout.text || ''
     }
   }
 
+  if (!pdfLayout) plainText = extracted
   const cleaned = cleanExtractedText(extracted)
   if (!cleaned) {
     if (ext === '.pdf') {
@@ -204,12 +167,28 @@ export async function extractResumeText({ filename, text, base64 } = {}) {
     throw new HttpError(422, 'EMPTY_RESUME', '简历内容为空，请检查文本或文件内容')
   }
 
-  return {
+  const photoInfo = buffer
+    ? photoResultFromCandidates(await extractPhotoCandidatesForFile({ filename: displayName, buffer }))
+    : photoResultFromCandidates([])
+
+  const result = {
     filename: displayName,
     kind: 'text',
     text: cleaned,
-    chars: cleaned.length
+    plainText: pdfLayout ? cleanExtractedText(plainText) : cleaned,
+    chars: cleaned.length,
+    ...photoInfo
   }
+  if (pdfLayout) {
+    result.layout = {
+      pageCount: pdfLayout.pageCount,
+      lines: pdfLayout.lines,
+      text: pdfLayout.text
+    }
+  }
+  return result
 }
+
+export { extractPhotoCandidatesForFile, photoResultFromCandidates } from './photo-extract.mjs'
 
 export default { extractResumeText, detectImageImport }

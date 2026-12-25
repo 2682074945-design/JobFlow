@@ -460,6 +460,80 @@ const handlers = {
     return { text: sentences.join(''), tips };
   },
 
+  'job.greeting.revise': (payload = {}) => {
+    const job = payload.job && typeof payload.job === 'object' ? payload.job : {};
+    const profile = payload.profile && typeof payload.profile === 'object' ? payload.profile : {};
+    const current = String(payload.currentText === undefined || payload.currentText === null ? '' : payload.currentText)
+      .replace(/\r\n?/g, '\n')
+      .trim();
+    const instruction = cleanLine(payload.instruction);
+    let base = current;
+    let baseTips = [];
+    if (!base) {
+      const generated = handlers['job.greeting']({ job, profile });
+      base = String(generated.text || '').trim();
+      baseTips = Array.isArray(generated.tips) ? generated.tips : [];
+    }
+    const baseTipsList = baseTips.length
+      ? baseTips
+      : [
+        `发送前确认姓名与联系方式准确，并结合「${cleanLine(job.title) || '目标岗位'}」调整开场白。`,
+        '只提及所选简历中真实存在的技能与经历，准备一个可量化的案例。',
+        '控制第一条消息长度，先建立联系，再根据对方回复发送简历。'
+      ];
+
+    const splitSentences = (text) => String(text || '')
+      .replace(/\r\n?/g, '\n')
+      .split(/(?<=[。！？!?])/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    let revised = base;
+    const shortRequest = /(简短|精简|缩短|短一点|更短|简洁)/.test(instruction);
+    const formalRequest = /(正式|书面|礼貌|客气)/.test(instruction);
+    const dataRequest = /(数据|量化|成果|亮点|业绩)/.test(instruction);
+
+    if (shortRequest) {
+      const sentences = splitSentences(base);
+      revised = sentences.slice(0, Math.min(2, sentences.length)).join('').trim() || base;
+      if (revised && !/[。！？!?]$/.test(revised)) revised += '。';
+      if (revised === base && sentences.length > 1) revised = sentences[0];
+    } else if (formalRequest) {
+      revised = base.replace(/^您好！/, '您好，');
+      if (!/^您好/.test(revised)) revised = `您好，${revised}`;
+      if (!/谢谢|感谢/.test(revised)) revised = `${revised.replace(/[。！!]?$/, '。')}感谢您的时间，期待您的回复！`;
+    } else if (dataRequest) {
+      const items = Array.isArray(profile.items) ? profile.items.filter((item) => item && typeof item === 'object') : [];
+      const proof = items
+        .flatMap((item) => (Array.isArray(item.bullets) ? item.bullets : []))
+        .map((bullet) => cleanLine(bullet))
+        .find((bullet) => /\d/.test(bullet));
+      if (proof) {
+        const trimmed = proof.length > 70 ? `${proof.slice(0, 68)}…` : proof;
+        revised = `${base.replace(/[。！!]?$/, '。')}另外，我曾有「${trimmed}」的真实经历，期待与您进一步交流。`;
+      } else {
+        revised = base.replace(/感谢您的时间[！!]?$/, '期待有机会进一步沟通，感谢您的时间！');
+        if (revised === base) revised = base.replace(/[。！!]?$/, '。') + '期待您的回复！';
+      }
+    } else if (instruction) {
+      const original = base;
+      revised = base.replace(/感谢您的时间[！!]$/, '期待有机会与您进一步沟通，感谢您的时间！');
+      if (revised === original) {
+        revised = /[。！？!?]$/.test(base)
+          ? `${base.replace(/[。！？!?]$/, '')}，期待与您进一步沟通！`
+          : `${base}，期待与您进一步沟通！`;
+      }
+      if (revised === original) revised = `${original}（已按您的修改要求调整）`;
+    }
+
+    if (!revised.trim()) revised = base;
+    const tips = [
+      '已基于当前稿改写；请核对所有经历、技能与数据是否与所选简历一致。',
+      shortRequest ? '已按“更简短”方向精简，可检查是否保留了最关键的 1–2 个真实优势。' : '发送前再确认岗位名称、公司名称与称呼无误。',
+      ...baseTipsList.slice(0, 2)
+    ];
+    return { text: revised.trim(), tips };
+  },
+
   'analytics.weekly': (payload = {}) => {
     const stats = payload && payload.stats && typeof payload.stats === 'object' ? payload.stats : payload || {};
     const totals = stats.totals && typeof stats.totals === 'object' ? stats.totals : {};

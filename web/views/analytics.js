@@ -108,10 +108,9 @@ function renderFunnel(data) {
     <section class="card an-card" data-testid="analytics-funnel" aria-label="投递漏斗">
       <div class="section-title-row">
         <h2 class="section-title">投递漏斗</h2>
-        <span class="muted an-card-sub">累计（ever）与当前（current） · 百分比以全部 ${totalApps} 条投递为基数</span>
+        <span class="muted an-card-sub" title="累计：曾到达过该阶段的投递去重计数（未通过单独统计）；当前：目前恰好处于该阶段的投递数。">累计 / 当前 · 以全部 ${totalApps} 条投递为基数</span>
       </div>
       <div class="an-funnel">${rows || emptyLine('暂无漏斗数据')}</div>
-      <p class="muted an-note">累计：曾到达过该阶段的投递去重计数（未通过单独统计，不计入前进阶段）；当前：当前阶段恰好处于该阶段的投递数。</p>
     </section>`;
 }
 
@@ -176,7 +175,7 @@ function renderResumeVersions(data) {
       const rate = clamp(Math.round(num(item && item.interviewRate, 0)), 0, 100);
       return `
         <tr>
-          <td><span class="an-key">${esc(name)}</span>${item && item.resumeId ? `<span class="an-sub">${esc(item.resumeId)}</span>` : ''}</td>
+          <td><span class="an-key">${esc(name)}</span></td>
           <td>${sentCount}</td>
           <td>${interviewCount}</td>
           <td>
@@ -207,9 +206,9 @@ function renderGreetings(data) {
   const greetings = asArray(data.greetings);
   if (!greetings.length) {
     return `
-      <section class="card an-card" data-testid="analytics-greetings" aria-label="打招呼回复情况">
-        <div class="section-title-row"><h2 class="section-title">打招呼回复情况</h2></div>
-        ${emptyLine('暂无打招呼记录。为岗位生成打招呼话术或创建投递后，这里会显示话术与回复进展。')}
+      <section class="card an-card" data-testid="analytics-greetings" aria-label="打招呼话术推进">
+        <div class="section-title-row"><h2 class="section-title">打招呼话术推进</h2></div>
+        ${emptyLine('暂无打招呼记录。为岗位生成打招呼话术或创建投递后，这里会显示话术与推进情况。')}
       </section>`;
   }
   const generated = greetings.filter((item) => item && item.hasGreeting).length;
@@ -228,19 +227,19 @@ function renderGreetings(data) {
           </td>
           <td>${stageHtml}</td>
           <td>${item && item.hasGreeting ? '<span class="badge badge-success">已生成话术</span>' : '<span class="badge badge-muted">未生成话术</span>'}</td>
-          <td>${item && item.replied ? '<span class="badge badge-success">已回复/已推进</span>' : '<span class="badge badge-muted">未回复</span>'}</td>
+          <td>${item && item.replied ? '<span class="badge badge-success">已推进</span>' : '<span class="badge badge-muted">未推进</span>'}</td>
         </tr>`;
     })
     .join('');
   return `
-    <section class="card an-card" data-testid="analytics-greetings" aria-label="打招呼回复情况">
+    <section class="card an-card" data-testid="analytics-greetings" aria-label="打招呼话术推进">
       <div class="section-title-row">
-        <h2 class="section-title">打招呼回复情况</h2>
-        <span class="muted an-card-sub">已生成话术 ${generated} 个 · 已回复/推进 ${replied} 个</span>
+        <h2 class="section-title">打招呼话术推进</h2>
+        <span class="muted an-card-sub">已生成话术 ${generated} 个 · 已推进 ${replied} 个</span>
       </div>
       <div class="an-table-wrap">
         <table class="an-table">
-          <thead><tr><th scope="col">岗位</th><th scope="col">当前阶段</th><th scope="col">话术</th><th scope="col">回复情况</th></tr></thead>
+          <thead><tr><th scope="col">岗位</th><th scope="col">当前阶段</th><th scope="col">话术</th><th scope="col">推进情况</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -305,6 +304,13 @@ function renderTrendSvg(trend) {
 function renderInterview(data, ctx) {
   const itv = data.interview && typeof data.interview === 'object' ? data.interview : {};
   const count = Math.max(0, num(itv.count, 0));
+  const practiceRaw = itv.practice && typeof itv.practice === 'object' ? itv.practice : {};
+  const practiceCount = Math.max(0, num(practiceRaw.count, 0));
+  const practiceScored = Math.max(0, num(practiceRaw.scoredCount, 0));
+  const practiceAvg = clamp(num(practiceRaw.avgScore, 0), 0, 100);
+  const practiceNoteHtml = practiceCount > 0
+    ? `<p class="an-practice-note" data-testid="analytics-practice">专项训练 ${practiceCount} 次${practiceScored > 0 ? `（已评分 ${practiceScored} 次，平均 ${fmtScore(practiceAvg)} 分）` : ''}，单独统计，不计入真实模拟面试能力与投递进度。</p>`
+    : '';
   const dims = itv.avgByDimension && typeof itv.avgByDimension === 'object' ? itv.avgByDimension : {};
   const dimRows = DIMENSION_KEYS.map((key) => {
     const raw = clamp(num(dims[key], 0), 0, 100);
@@ -340,8 +346,9 @@ function renderInterview(data, ctx) {
     <section class="card an-card an-interview-card" data-testid="analytics-interview" aria-label="模拟面试能力">
       <div class="section-title-row">
         <h2 class="section-title">模拟面试能力</h2>
-        <span class="muted an-card-sub">已完成 ${count} 次模拟面试</span>
+        <span class="muted an-card-sub">已完成 ${count} 次模拟面试${practiceCount > 0 ? ` · 专项训练 ${practiceCount} 次` : ''}</span>
       </div>
+      ${practiceNoteHtml}
       ${count === 0
         ? `<div class="an-interview-empty">
             ${emptyLine('还没有已完成的模拟面试。完成一次模拟面试后，这里会显示五维能力均分、成长趋势与薄弱项。')}
@@ -371,14 +378,14 @@ function renderWeekly(data, ctx) {
   const sampleSize = Math.max(0, num(weekly.sampleSize, num(data.sample && data.sample.applications, 0)));
   const suggestions = asArray(weekly.suggestions).filter((item) => typeof item === 'string' && item.trim());
   const fallbackSummary = limited
-    ? `样本不足，以下仅基于 ${sampleSize} 条记录，不构成确定结论。`
+    ? `样本较少（${sampleSize} 条），结论仅供参考。`
     : '暂无周报总结，请稍后刷新重试。';
   const summary = typeof weekly.summary === 'string' && weekly.summary.trim() ? weekly.summary.trim() : fallbackSummary;
   const limitationHtml = limited
     ? `<div class="an-limitation" data-testid="analytics-limitation" role="note">
         <span class="an-limitation-icon" aria-hidden="true">!</span>
         <div>
-          <strong>样本有限提示：</strong>样本不足，以下仅基于 ${sampleSize} 条记录，不构成确定结论。建议先积累至少 3 条投递记录，再参考周报中的方向与转化率结论。
+          <strong>样本较少：</strong>仅基于 ${sampleSize} 条投递记录，结论仅供参考；建议积累到 3 条投递后再参考方向与转化率。
         </div>
       </div>`
     : '';
@@ -386,7 +393,7 @@ function renderWeekly(data, ctx) {
     <section class="card an-card an-weekly-card" data-testid="analytics-weekly" aria-label="AI 求职周报">
       <div class="section-title-row">
         <h2 class="section-title">${icon(ctx, 'sparkles')} AI 求职周报</h2>
-        <span class="badge ${limited ? 'badge-warn' : 'badge-success'}">${limited ? `样本 ${sampleSize} 条 · 仅供参考` : `基于 ${sampleSize} 条投递记录`}</span>
+        <span class="badge ${limited ? 'badge-warn' : 'badge-success'}">${limited ? `样本不足（${sampleSize} 条）· 仅供参考` : `基于 ${sampleSize} 条投递记录`}</span>
       </div>
       ${limitationHtml}
       <p class="an-weekly-summary">${esc(summary)}</p>
@@ -444,10 +451,12 @@ export default {
       const sample = raw.sample && typeof raw.sample === 'object' ? raw.sample : {};
       const totals = raw.totals && typeof raw.totals === 'object' ? raw.totals : {};
       const interview = raw.interview && typeof raw.interview === 'object' ? raw.interview : {};
+      const practice = interview.practice && typeof interview.practice === 'object' ? interview.practice : {};
       const totalApps = Math.max(0, num(sample.applications, num(totals.applications, 0)));
       const totalJobs = Math.max(0, num(sample.jobs, num(totals.jobs, 0)));
       const totalInterviews = Math.max(0, num(interview.count, num(sample.interviews, 0)));
-      const isEmpty = totalApps === 0 && totalJobs === 0 && totalInterviews === 0;
+      const totalPractice = Math.max(0, num(practice.count, 0));
+      const isEmpty = totalApps === 0 && totalJobs === 0 && totalInterviews === 0 && totalPractice === 0;
       const updatedAt = raw.generatedAt || raw.updatedAt || '';
 
       const emptyHtml = isEmpty
@@ -472,7 +481,7 @@ export default {
               <p class="page-sub">从投递漏斗、方向与简历版本转化，到模拟面试五维能力与 AI 周报，全面复盘你的求职进展。</p>
             </div>
             <div class="analytics-header-side">
-              <span class="an-sample muted">样本：岗位 ${totalJobs} · 投递 ${totalApps} · 模拟面试 ${totalInterviews}</span>
+              ${isEmpty ? '' : `<span class="an-sample muted">岗位 ${totalJobs} · 投递 ${totalApps} · 模拟面试 ${totalInterviews}${totalPractice > 0 ? ` · 专项训练 ${totalPractice}` : ''}</span>`}
               <button type="button" class="btn btn-ghost btn-sm" data-testid="analytics-refresh">${icon(ctx, 'refresh')}<span>刷新分析</span></button>
             </div>
           </header>
@@ -480,6 +489,7 @@ export default {
           ${errorText ? `<p class="an-inline-error" role="alert">${esc(errorText)}</p>` : ''}
           ${emptyHtml}
 
+          ${isEmpty ? '' : `
           <div class="an-grid">
             ${renderFunnel(raw)}
             ${renderWeekly(raw, ctx)}
@@ -488,7 +498,10 @@ export default {
             ${renderGreetings(raw)}
             ${renderInterview(raw, ctx)}
           </div>
-          <p class="muted an-footer">统计口径：已发简历/面试/Offer 等漏斗累计数按投递去重；简历快照以保证发送时的内容参与统计。${updatedAt ? ` 更新时间：${esc(fmtDateTime(updatedAt))}` : ''}</p>
+          <details class="an-method">
+            <summary class="muted">统计口径${updatedAt ? ` · 更新于 ${esc(fmtDateTime(updatedAt))}` : ''}</summary>
+            <p class="muted">漏斗累计数按投递去重；简历快照用于保证发送时的内容参与统计。简历版本效果与话术推进仅为阶段记录，不代表真实回复。</p>
+          </details>`}
         </div>`;
     }
 

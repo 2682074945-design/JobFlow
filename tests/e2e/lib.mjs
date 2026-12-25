@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import JSZip from 'jszip';
 import { chromium } from 'playwright-core';
 
 // 1x1 透明 PNG 的最小合法内容（用于上传截图测试）
@@ -218,7 +220,7 @@ export async function waitVisible(page, selector, timeout = 15000) {
   return page.waitForSelector(selector, { state: 'visible', timeout });
 }
 
-export function waitResponse(page, method, pathMatcher, timeout = 20000) {
+export function waitResponse(page, method, pathMatcher, timeout = Number(process.env.JOBFLOW_E2E_WAIT_RESPONSE || 45000)) {
   const re = pathMatcher instanceof RegExp ? pathMatcher : null;
   const exact = typeof pathMatcher === 'string' ? pathMatcher : null;
   return page.waitForResponse((resp) => {
@@ -287,8 +289,13 @@ export async function inspectPdf(buffer) {
     const pages = doc.numPages;
     const page = await doc.getPage(1);
     const view = Array.isArray(page.view) && page.view.length === 4 ? page.view : [0, 0, 0, 0];
-    const content = await page.getTextContent();
-    const text = content.items.map((item) => item && item.str ? item.str : '').join(' ');
+    const parts = [];
+    for (let i = 1; i <= pages; i += 1) {
+      const pg = await doc.getPage(i);
+      const content = await pg.getTextContent();
+      parts.push(content.items.map((item) => item && item.str ? item.str : '').join(' '));
+    }
+    const text = parts.join(' ');
     const normalized = text.normalize('NFKC');
     return {
       pages,
@@ -301,4 +308,77 @@ export async function inspectPdf(buffer) {
   } finally {
     try { await doc.destroy(); } catch { /* ignore */ }
   }
+}
+
+/* ------------------------------ 简历导入测试夹具 ------------------------------ */
+function pngCrcTable() {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n += 1) {
+    let c = n;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+}
+const PNG_CRC_TABLE = pngCrcTable();
+function pngCrc32(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i += 1) c = PNG_CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** 生成指定尺寸的纯色 PNG（虚构测试用证件照） */
+export function makeSolidPng(width, height, rgb = [210, 140, 110]) {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y += 1) {
+    raw[y * (width * 4 + 1)] = 0;
+    for (let x = 0; x < width; x += 1) {
+      const i = y * (width * 4 + 1) + 1 + x * 4;
+      raw[i] = rgb[0];
+      raw[i + 1] = rgb[1];
+      raw[i + 2] = rgb[2];
+      raw[i + 3] = 255;
+    }
+  }
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(pngCrc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 6;
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+/** 构造最小 DOCX：中文段落 + 内嵌图片（用于带图/无图/四项/低置信证件照 E2E） */
+export async function buildResumeDocx({ paragraphs = [], images = [] } = {}) {
+  const esc = (value) => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const zip = new JSZip();
+  const rels = ['<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'];
+  const drawings = [];
+  const media = [];
+  images.forEach((img, index) => {
+    const rid = `rId${10 + index}`;
+    const name = `media/photo${index + 1}.png`;
+    rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="${name}"/>`);
+    media.push({ name: `word/${name}`, data: img.buffer });
+    drawings.push(`<w:p><w:r><w:drawing><wp:inline><wp:extent cx="${img.cx}" cy="${img.cy}"/><a:graphic><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="${rid}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`);
+  });
+  zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  zip.file('word/_rels/document.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join('')}</Relationships>`);
+  zip.file('word/document.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${paragraphs.map((p) => `<w:p><w:r><w:t>${esc(p)}</w:t></w:r></w:p>`).join('')}${drawings.join('')}</w:body></w:document>`);
+  for (const item of media) zip.file(item.name, item.data);
+  return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }

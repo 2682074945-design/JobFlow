@@ -305,23 +305,51 @@ test('模拟面试 API 全流程：简历快照锁定、作答评估/追问、�
     assert.equal(reverseEmpty.status, 400);
     assert.ok(reverseEmpty.data.error.code);
 
-    // 15) retry：新会话首题来自 nextPractice[0]，配置沿用原会话
+    // 15) retry：原题对象复练（W3 契约 §2.7/§4.6）——首题为最低分已答题原题对象而非建议文本，
+    //     单题复练 planned 仅原题；保留原回答/原评分，原会话只追加 attempts 索引
+    const answeredOriginals = finished.questions
+      .filter((q) => q && q.answeredAt)
+      .sort((a, b) => a.evaluation.score - b.evaluation.score);
+    const expectedRetryQuestion = answeredOriginals[0];
+    assert.ok(expectedRetryQuestion && expectedRetryQuestion.text);
     const retryRes = await srv.api('POST', `/api/interviews/${interview.id}/retry`, {});
     assert.equal(retryRes.status, 200);
     const retry = retryRes.data.interview;
     assert.notEqual(retry.id, interview.id);
     assert.equal(retry.status, 'in_progress');
+    assert.equal(retry.mode, 'practice');
+    assert.equal(retry.retryOf, interview.id);
     assert.equal(retry.jobId, job.id);
     assert.equal(retry.style, interview.style);
     assert.equal(retry.round, interview.round);
     assert.equal(retry.durationMin, interview.durationMin);
     assert.equal(retry.source, 'mock');
     assert.equal(retry.resumeSnapshot.content.items[0].title, '旧版审批系统');
-    assert.equal(retry.questions[0].text, report.nextPractice[0], '首题应取 nextPractice[0]');
+    assert.equal(retry.questions[0].text, expectedRetryQuestion.text, '首题必须是原题对象文本');
+    assert.equal(retry.questions[0].text, retryRes.data.retryQuestion.text);
+    assert.equal(retry.questions[0].origin, 'retry');
+    assert.equal(retry.questions[0].retryOfQuestionId, expectedRetryQuestion.id);
     assert.equal(retry.questions[0].index, 0);
     assert.equal(retry.questions[0].answeredAt, null);
-    assert.ok(retry.planned.length >= 3);
-    assert.equal(retry.planned[0].text, report.nextPractice[0]);
+    assert.equal(retry.planned.length, 1, '单题复练 planned 仅含原题');
+    assert.equal(retry.planned[0].text, expectedRetryQuestion.text);
+    // 原回答与原评分快照保留，不被复练覆盖
+    assert.equal(retry.retryQuestion.answer, expectedRetryQuestion.answer);
+    assert.equal(retry.retryQuestion.answeredAt, expectedRetryQuestion.answeredAt);
+    assert.deepEqual(retry.retryQuestion.evaluation, expectedRetryQuestion.evaluation);
+    assert.equal(retry.attemptMode, 'independent');
+    assert.equal(retry.assisted, false);
+    assert.ok(retryRes.data.attempt && retryRes.data.attempt.questionId === expectedRetryQuestion.id);
+    // 原会话仅追加 attempts 索引，原题答案/评分未被改写
+    const originalAfterRetry = (await srv.api('GET', `/api/interviews/${interview.id}`)).data.interview;
+    assert.equal(originalAfterRetry.questions.length, finished.questions.length);
+    assert.equal(originalAfterRetry.questions[0].answer, finished.questions[0].answer);
+    assert.equal(originalAfterRetry.questions[0].answer, answer1);
+    assert.equal(originalAfterRetry.questions[0].evaluation.score, eval1.score);
+    assert.equal(originalAfterRetry.questions[1].answer, LONG_ANSWER);
+    assert.equal(originalAfterRetry.questions[1].evaluation.score, eval2.score);
+    assert.equal(originalAfterRetry.attempts.length, 1);
+    assert.equal(originalAfterRetry.attempts[0].sessionId, retry.id);
 
     // 16) 新建空会话：finish 报 NO_ANSWERS
     const emptySessionRes = await srv.api('POST', '/api/interviews', {

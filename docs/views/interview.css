@@ -727,3 +727,366 @@
     page-break-inside: avoid;
   }
 }
+
+/* ---------- P0 外壳：模式选择 / 报告插槽 / 反问留存 / 复练 ---------- */
+.interview-mode-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  margin: 4px 0 8px;
+  border: 1px solid var(--c-border);
+  border-radius: 999px;
+  background: #fbf4ee;
+}
+
+.interview-mode-tab {
+  border: 0;
+  background: transparent;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--c-muted);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.interview-mode-tab.active {
+  background: var(--c-primary, #ff7a45);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(255, 122, 69, 0.25);
+}
+
+.interview-mode-desc {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.interview-practice-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 14px;
+  margin: 0 0 14px;
+}
+
+.interview-back-link {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.interview-tags {
+  flex-wrap: wrap;
+}
+
+.badge-mode {
+  white-space: nowrap;
+}
+
+.badge-mode-real {
+  background: #fff1e8;
+  color: #b45309;
+}
+
+.badge-mode-practice {
+  background: #eef2ff;
+  color: #4338ca;
+}
+
+.interview-answer-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.interview-answer-actions {
+  flex-wrap: wrap;
+}
+
+.report-shell,
+.report-slots,
+.report-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.report-slot:empty {
+  display: none;
+}
+
+.report-slot-placeholder {
+  padding: 10px 12px;
+  border: 1px dashed var(--c-border);
+  border-radius: 10px;
+  color: var(--c-muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.report-legacy-notice {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px dashed #e5c07b;
+  background: #fff8e8;
+  color: #8a5a14;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.report-rescore-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--c-border);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.report-practice-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.report-practice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: 10px;
+}
+
+.report-practice-row .input,
+.report-practice-row .select,
+.report-practice-row .textarea {
+  max-width: 100%;
+}
+
+.report-answer-origin {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px dashed var(--c-border);
+  border-radius: 10px;
+}
+
+.report-answer-origin summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--c-primary-strong);
+}
+
+.report-answer-origin .interview-log {
+  margin-top: 10px;
+}
+
+.interview-log-located {
+  outline: 2px solid var(--c-accent, #ff9f6b);
+  outline-offset: 2px;
+}
+
+.interview-answer-highlight {
+  background: #ffe7a8;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.interview-status-badge.status-invalid_answer,
+.interview-status-badge.status-skipped {
+  background: #f4f1ee;
+  color: #6b5a4e;
+}
+
+.interview-status-badge.status-scoring_failed,
+.interview-status-badge.status-not_assessed {
+  background: #fff3cd;
+  color: #8a5a14;
+}
+
+/* ---------- 反问留存列表 ---------- */
+.interview-reverse-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  min-width: 0;
+}
+
+.interview-reverse-item {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--c-border);
+  border-radius: 12px;
+  background: #fffaf6;
+}
+
+.interview-reverse-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.interview-reverse-q,
+.interview-reverse-a,
+.interview-reverse-cites {
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.interview-reverse-q {
+  font-weight: 600;
+}
+
+.interview-reverse-a {
+  margin-top: 4px;
+}
+
+.interview-reverse-cites {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.interview-reverse-time {
+  font-size: 12px;
+}
+
+.interview-cite-link {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--c-primary-strong);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.interview-cite-link:hover {
+  text-decoration: underline;
+}
+
+.interview-reverse-empty {
+  margin-top: 12px;
+}
+
+/* ---------- 复练会话 ---------- */
+.practice-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+}
+
+.practice-banner-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.practice-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.practice-origin {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--c-border);
+  border-radius: 10px;
+  background: #fcf7f2;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.practice-origin-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.practice-hints {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.practice-example {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f2f8f4;
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.practice-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 640px) {
+  .interview-mode-tabs {
+    display: flex;
+    width: 100%;
+  }
+
+  .interview-mode-tab {
+    flex: 1 1 0;
+  }
+
+  .interview-setup-grid,
+  .interview-practice-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .interview-report-head {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .interview-answer-buttons {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .report-practice-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

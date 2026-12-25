@@ -1,0 +1,283 @@
+{
+  "fixtureId": "acceptance-profile-v1",
+  "sanitized": true,
+  "profile": {
+    "basic": {
+      "name": "林知夏",
+      "title": "AI 产品经理",
+      "email": "lin.zhixia@example.com",
+      "phone": "13800000000",
+      "location": "杭州",
+      "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长需求分析与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+      "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+    },
+    "layout": {
+      "fontSize": 10,
+      "lineHeight": 1.35,
+      "marginMm": 10,
+      "spacing": 1
+    },
+    "customFields": [
+      {
+        "label": "政治面貌",
+        "value": "共青团员"
+      },
+      {
+        "label": "期望城市",
+        "value": "杭州"
+      }
+    ],
+    "skills": [
+      "需求分析",
+      "用户研究",
+      "Prompt 工程",
+      "数据分析",
+      "SQL"
+    ],
+    "skillLines": [
+      {
+        "label": "产品与协作",
+        "content": "需求分析、用户研究、Figma"
+      },
+      {
+        "label": "数据与 AI",
+        "content": "Prompt 工程、数据分析、SQL"
+      }
+    ],
+    "items": [
+      {
+        "id": "item_xinghe",
+        "type": "experience",
+        "title": "AI 产品经理",
+        "org": "星河示例科技有限公司",
+        "role": "AI 产品经理",
+        "start": "2022.07",
+        "end": "至今",
+        "bullets": [
+          "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师。",
+          "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+          "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "item_xiaoman",
+        "type": "project",
+        "title": "小满模拟面试助手",
+        "org": "个人项目",
+        "role": "项目负责人",
+        "start": "2023.09",
+        "end": "2023.12",
+        "bullets": [
+          "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+          "推动需求落地，报告生成成功率达到 96%。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "item_edu",
+        "type": "education",
+        "title": "信息管理与信息系统",
+        "org": "江州大学",
+        "role": "本科",
+        "start": "2018.09",
+        "end": "2022.06",
+        "bullets": [
+          "主修数据库原理与统计学，GPA 3.7/4.0。"
+        ],
+        "tags": []
+      }
+    ],
+    "sectionOrder": [
+      "summary",
+      "experience",
+      "project",
+      "education",
+      "skills",
+      "sec_campus"
+    ],
+    "sectionTitles": {
+      "summary": "个人优势",
+      "experience": "工作经历",
+      "project": "项目经历",
+      "education": "教育经历",
+      "skills": "专业技能"
+    },
+    "customSections": [
+      {
+        "id": "sec_campus",
+        "title": "校园经历",
+        "kind": "lines",
+        "lines": [
+          "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+        ],
+        "items": []
+      }
+    ],
+    "links": [
+      {
+        "id": "lnk_gh",
+        "type": "github",
+        "label": "GitHub",
+        "url": "https://github.com/example-org/interview-assistant-demo",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "item_xiaoman"
+      }
+    ]
+  },
+  "duplicates": [
+    {
+      "phrase": "推动需求落地",
+      "totalOccurrences": 5,
+      "twoSided": true,
+      "occurrences": [
+        {
+          "index": 1,
+          "targetId": "summary:1",
+          "quote": "推动需求落地",
+          "start": 0,
+          "end": 6,
+          "occurrence": 0,
+          "plainLine": "推动需求落地，主导 3 次版本迭代并沉淀评测规则。"
+        },
+        {
+          "index": 2,
+          "targetId": "summary:2",
+          "quote": "推动需求落地",
+          "start": 19,
+          "end": 25,
+          "occurrence": 0,
+          "plainLine": "熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。"
+        },
+        {
+          "index": 3,
+          "targetId": "item:item_xinghe:bullets:1",
+          "quote": "推动需求落地",
+          "start": 0,
+          "end": 6,
+          "occurrence": 0,
+          "plainLine": "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。"
+        },
+        {
+          "index": 4,
+          "targetId": "item:item_xinghe:bullets:2",
+          "quote": "推动需求落地",
+          "start": 4,
+          "end": 10,
+          "occurrence": 0,
+          "plainLine": "核心成果推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+        },
+        {
+          "index": 5,
+          "targetId": "item:item_xiaoman:bullets:1",
+          "quote": "推动需求落地",
+          "start": 0,
+          "end": 6,
+          "occurrence": 0,
+          "plainLine": "推动需求落地，报告生成成功率达到 96%。"
+        }
+      ]
+    },
+    {
+      "phrase": "用户研究",
+      "totalOccurrences": 3,
+      "twoSided": true,
+      "occurrences": [
+        {
+          "index": 1,
+          "targetId": "summary:0",
+          "quote": "用户研究",
+          "start": 23,
+          "end": 27,
+          "occurrence": 0,
+          "plainLine": "个人优势5 年 AI 产品经验，擅长需求分析与用户研究。"
+        },
+        {
+          "index": 2,
+          "path": "profile.skills[1]",
+          "plainLine": "用户研究"
+        },
+        {
+          "index": 3,
+          "path": "profile.skillLines[0].content",
+          "plainLine": "需求分析、用户研究、Figma"
+        }
+      ]
+    },
+    {
+      "phrase": "星河示例科技有限公司",
+      "totalOccurrences": 1,
+      "twoSided": true,
+      "occurrences": [
+        {
+          "index": 1,
+          "path": "profile.items[0].org",
+          "plainLine": "星河示例科技有限公司"
+        }
+      ]
+    }
+  ],
+  "locks": [
+    {
+      "id": "lock_sel_bullet1",
+      "kind": "range",
+      "anchor": {
+        "kind": "range",
+        "segments": [
+          {
+            "targetId": "item:item_xinghe:bullets:1",
+            "itemId": "item_xinghe",
+            "sectionId": "experience",
+            "field": "bullets",
+            "lineIndex": 1,
+            "start": 0,
+            "end": 6,
+            "quote": "推动需求落地",
+            "prefix": "",
+            "suffix": "，将人工录入耗时",
+            "occurrence": 0
+          }
+        ]
+      },
+      "origin": "explicit",
+      "label": "锁定量化成果"
+    },
+    {
+      "id": "lock_item_xiaoman",
+      "kind": "item",
+      "anchor": {
+        "kind": "item",
+        "itemId": "item_xiaoman",
+        "customSectionId": null
+      },
+      "origin": "explicit",
+      "label": "锁定项目"
+    },
+    {
+      "id": "lock_section_summary",
+      "kind": "section",
+      "anchor": {
+        "kind": "section",
+        "sectionId": "summary"
+      },
+      "origin": "explicit",
+      "label": "锁定摘要"
+    }
+  ],
+  "manualEdit": {
+    "targetId": "item:item_xinghe:bullets:1",
+    "from": "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+    "to": "推动需求落地并复盘，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。"
+  },
+  "protectedFields": [
+    "basic.name",
+    "basic.phone",
+    "basic.email",
+    "basic.photo",
+    "items[].org",
+    "items[].title",
+    "items[].start",
+    "items[].end",
+    "links"
+  ]
+}

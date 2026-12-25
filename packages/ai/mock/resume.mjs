@@ -12,10 +12,13 @@ import {
   dedupeStrings,
   ensureSentence
 } from '../../resume/rules.mjs'
+import { autoFitLayoutForProfile, hasResumeContent } from '../../resume/layout.mjs'
+import { parseResumeLocal } from '../../resume/local-parser.mjs'
 
 // ---------------- resume.structure ----------------
 
 const HEADER_PATTERNS = [
+  { type: 'basic', re: /^(个人情况|基本信息|个人信息|个人资料|个人基本情况|基本情况|个人基本信息|personal\s*info)$/i },
   { type: 'education', re: /^(教育背景|教育经历|教育信息|学历背景|教育)$/i },
   { type: 'experience', re: /^(工作经历|工作经验|实习经历|实习经验|工作与实习经历|职业经历|工作经历与实习|experience|work\s*experience)$/i },
   { type: 'project', re: /^(项目经历|项目经验|项目实践|项目经验与作品|projects?|project\s*experience)$/i },
@@ -56,6 +59,75 @@ function detectHeader(line) {
 }
 
 const DATE_RANGE_RE = /((?:19|20)\d{2}\s*(?:[.\-/年]\s*\d{1,2}\s*月?)?)\s*(?:[-–—~～至到]+)\s*((?:19|20)\d{2}\s*(?:[.\-/年]\s*\d{1,2}\s*月?)?|至今|现在|目前|present|now)/i
+
+const HEADER_FIELD_ALIASES = {
+  name: ['姓名', '名字', 'name'],
+  title: ['求职意向', '意向岗位', '目标岗位', '应聘岗位', '应聘职位', '期望岗位', '期望职位', '求职岗位', '求职方向', '目标职位', '应聘方向', '求职目标', '目标职业'],
+  email: ['邮箱', '电子邮箱', '邮件', 'email', 'e-mail'],
+  phone: ['电话', '手机', '手机号', '联系电话', '移动电话', 'phone', 'tel'],
+  location: ['现居', '现居地', '居住地', '所在城市', '所在地', '所在地区', '城市', '地址', '当前城市'],
+  summary: ['个人简介', '自我评价', '个人优势', '个人总结', '自我介绍', '个人概述', '关于我', '个人评价', 'summary']
+}
+
+function normalizeHeaderLabel(label) {
+  return String(label || '').replace(/\s+/g, '').replace(/[:：]/g, '').toLowerCase()
+}
+
+function mapHeaderField(label) {
+  const n = normalizeHeaderLabel(label)
+  for (const [field, aliases] of Object.entries(HEADER_FIELD_ALIASES)) {
+    if (aliases.some((alias) => alias.toLowerCase() === n)) return field
+  }
+  return ''
+}
+
+// 解析一行中的 1 个或多个「标签：值」片段（支持「电话：... 邮箱：... 现居：...」）
+function parseLabelValueLine(line) {
+  const cleaned = cleanLine(line).replace(/^[-*•·●▪◦◆■□➢➤✓✔]+\s*/, '')
+  if (!cleaned || !/[：:]/.test(cleaned)) return []
+  const re = /(?:^|[\s|｜;；·,，]+)([A-Za-z\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5/（）()_\-+.]{0,15})\s*[:：]/g
+  const matches = [...cleaned.matchAll(re)]
+  if (!matches.length) return []
+  const pairs = []
+  for (let i = 0; i < matches.length; i += 1) {
+    const m = matches[i]
+    const label = String(m[1] || '').trim()
+    if (!label || /^https?$/i.test(label)) continue
+    const start = (m.index || 0) + m[0].length
+    const end = i + 1 < matches.length ? matches[i + 1].index : cleaned.length
+    const value = cleaned.slice(start, end).trim().replace(/^[：:]\s*/, '').replace(/[；;|｜,，]+$/, '').trim()
+    if (label && value) pairs.push({ label, value })
+  }
+  return pairs
+}
+
+function extractHeaderFields(lines) {
+  const basic = emptyBasic()
+  const customFields = []
+  const summaryLines = []
+  for (const rawLine of lines) {
+    const line = cleanLine(rawLine)
+    if (!line) continue
+    const pairs = parseLabelValueLine(line)
+    if (!pairs.length) continue
+    for (const pair of pairs) {
+      const field = mapHeaderField(pair.label)
+      if (field === 'summary') {
+        if (pair.value) summaryLines.push(pair.value)
+        continue
+      }
+      if (field) {
+        if (!basic[field]) basic[field] = pair.value
+        continue
+      }
+      const label = pair.label.trim()
+      const value = pair.value.trim()
+      if (!label || !value) continue
+      customFields.push({ label, value })
+    }
+  }
+  return { basic, customFields, summaryLines }
+}
 
 function parseDateRange(line) {
   const m = String(line || '').match(DATE_RANGE_RE)
@@ -288,7 +360,7 @@ function parseEntries(sectionType, lines) {
       role: heading.role || '',
       start: heading.start || '',
       end: heading.end || '',
-      bullets: bullets.slice(0, 20),
+      bullets: bullets.slice(0, 200),
       tags: []
     })
     if (item.org || item.title || item.bullets.length) items.push(item)
@@ -297,111 +369,11 @@ function parseEntries(sectionType, lines) {
 }
 
 function structureResume(payload = {}) {
-  const rawText = typeof payload.text === 'string' ? payload.text : ''
-  const text = rawText.replace(/\r\n?/g, '\n')
-  if (!text.trim()) return { profile: normalizeContent({}) }
-
-  const lines = text.split('\n').map(cleanLine)
-  const basic = extractBasic(text)
-
-  // 按标题切分 section
-  const sections = []
-  let current = { type: 'preamble', lines: [] }
-  sections.push(current)
-  for (const line of lines) {
-    if (!line) continue
-    const header = detectHeader(line)
-    if (header) {
-      current = { type: header, lines: [] }
-      sections.push(current)
-      continue
-    }
-    current.lines.push(line)
-  }
-
-  let skills = []
-  let summary = ''
-  const items = []
-  let sawStructuredSection = false
-
-  for (const sec of sections) {
-    if (sec.type === 'skills') {
-      sawStructuredSection = true
-      skills = skills.concat(parseSkillsBlock(sec.lines))
-    } else if (sec.type === 'summary') {
-      sawStructuredSection = true
-      const s = sec.lines.map(stripBulletMarker).filter(Boolean).join(' ')
-      if (s) summary = summary ? `${summary} ${s}` : s
-    } else if (sec.type === 'education' || sec.type === 'experience' || sec.type === 'project') {
-      sawStructuredSection = true
-      items.push(...parseEntries(sec.type, sec.lines))
-    } else if (sec.type === 'preamble') {
-      // 开头区域可能包含「个人简介：」之类未单独成行的内容
-      for (const line of sec.lines) {
-        const m = line.match(/^(?:个人简介|自我评价|个人总结|个人优势)\s*[:：]\s*(.+)$/)
-        if (m && !summary) summary = m[1].trim()
-      }
-    }
-  }
-
-  // 未识别到任何结构时，做一次宽松的全文兜底
-  if (!sawStructuredSection) {
-    const bodyLines = lines.filter((l) => l && !detectHeader(l))
-    const hasDate = bodyLines.some((l) => DATE_RANGE_RE.test(l))
-    if (hasDate) {
-      let type = 'experience'
-      if (/大学|学院|学校|学历|本科|硕士/.test(text) && !/公司|实习|项目/.test(text)) type = 'education'
-      else if (/项目经历|项目经验|项目/.test(text) && !/公司|实习/.test(text)) type = 'project'
-      items.push(...parseEntries(type, bodyLines))
-    } else if (bodyLines.length >= 3) {
-      // 无日期但有多行：把第一条较短的行视作经历标题，其余作为要点
-      const heading = bodyLines.find((l) => l.length <= 40 && !looksLikeActionLine(l))
-      if (heading) {
-        const rest = bodyLines.filter((l) => l !== heading).map(stripBulletMarker).filter(Boolean)
-        let type = 'experience'
-        if (/大学|学院|学校|学历|专业/.test(heading)) type = 'education'
-        else if (/项目|系统|平台|小程序|应用|工具/.test(heading)) type = 'project'
-        const headingParsed = type === 'education' ? parseEducationHeading(heading)
-          : type === 'project' ? parseProjectHeading(heading)
-            : parseExperienceHeading(heading)
-        items.push(normalizeItem({
-          id: 'item_pending',
-          type,
-          title: headingParsed.title || '',
-          org: headingParsed.org || '',
-          role: headingParsed.role || '',
-          start: headingParsed.start || '',
-          end: headingParsed.end || '',
-          bullets: rest.slice(0, 12),
-          tags: []
-        }))
-      }
-    }
-  }
-
-  // 技能兜底：从全文提取已知技能词
-  if (skills.length === 0) {
-    skills = extractKeywordsFromText(text, 20)
-  }
-  skills = dedupeStrings(skills).slice(0, 60)
-
-  // 为结构化结果生成确定性 ID（同输入同输出）
-  items.forEach((item, index) => {
-    const seed = `${item.type}|${item.org}|${item.title}|${item.role}|${item.start}|${item.end}|${index}`
-    let hash = 2166136261
-    for (let i = 0; i < seed.length; i += 1) {
-      hash ^= seed.charCodeAt(i)
-      hash = Math.imul(hash, 16777619)
-    }
-    item.id = `item_${(hash >>> 0).toString(36)}`
+  const parsed = parseResumeLocal({
+    text: typeof payload.text === 'string' ? payload.text : '',
+    layout: payload.layout && typeof payload.layout === 'object' ? payload.layout : undefined
   })
-
-  const profile = normalizeContent({
-    basic: { ...basic, summary },
-    skills,
-    items
-  })
-  return { profile }
+  return { profile: parsed.profile, warnings: parsed.warnings || [] }
 }
 
 // ---------------- resume.optimize / resume.tailor ----------------
@@ -504,7 +476,8 @@ function transformOptimize(payload = {}) {
       const parts = []
       if (content.basic.title) parts.push(`求职方向：${content.basic.title}`)
       if (content.skills.length) parts.push(`具备 ${content.skills.slice(0, 5).join('、')} 等技能`)
-      if (content.items.length) parts.push(`拥有 ${content.items.length} 段教育/实习/项目经历`)
+      // 不在摘要里新增数字 token（数量词不写阿拉伯数字），避免被数字事实门禁判为编造
+      if (content.items.length) parts.push('拥有多段教育/实习/项目经历')
       afterSummary = parts.length ? ensureSentence(parts.join('；')) : '[建议补充：个人简介与求职方向]'
       changes.push({
         section: 'summary',
@@ -518,7 +491,7 @@ function transformOptimize(payload = {}) {
     if (!base) {
       const parts = []
       if (content.skills.length) parts.push(`精通 ${content.skills.slice(0, 5).join('、')} 等核心技能`)
-      if (content.items.length) parts.push(`在 ${content.items.length} 段经历中积累了扎实的实战经验`)
+      if (content.items.length) parts.push('在多段经历中积累了扎实的实战经验')
       base = parts.length ? ensureSentence(parts.join('，')) : '[建议补充：个人简介与核心优势]'
     }
     let emphasized = applyEmphasis(base)

@@ -33,13 +33,13 @@ export function sendJson(res, status, obj) {
   }
 }
 
-export function sendError(res, status, code, message) {
-  sendJson(res, status, {
-    error: {
-      code: String(code || 'ERROR'),
-      message: String(message || '请求失败')
-    }
-  })
+export function sendError(res, status, code, message, details) {
+  const error = {
+    code: String(code || 'ERROR'),
+    message: String(message || '请求失败')
+  }
+  if (details && typeof details === 'object' && !Array.isArray(details)) error.details = details
+  sendJson(res, status, { error })
 }
 
 // 读取并解析 JSON 请求体。解析结果缓存在 req 上，重复调用返回同一对象。
@@ -181,7 +181,7 @@ export function handleError(res, err) {
     return
   }
   if (name === 'HttpError' || (status >= 400 && status < 600 && typeof err.code === 'string')) {
-    sendError(res, status >= 400 && status < 600 ? status : 400, err.code || 'BAD_REQUEST', err.message || '请求失败')
+    sendError(res, status >= 400 && status < 600 ? status : 400, err.code || 'BAD_REQUEST', err.message || '请求失败', err.extra)
     return
   }
   if (err instanceof SyntaxError) {

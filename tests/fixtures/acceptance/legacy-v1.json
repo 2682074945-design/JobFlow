@@ -1,0 +1,165 @@
+{
+  "profile": {
+    "basic": {
+      "name": "旧版用户",
+      "title": "产品经理",
+      "email": "legacy.user@example.com",
+      "phone": "13800000000",
+      "location": "南京",
+      "summary": "旧版数据：负责需求调研与版本跟进。"
+    },
+    "skills": [
+      "需求分析",
+      "SQL"
+    ],
+    "items": [
+      {
+        "id": "legacy_exp_1",
+        "type": "experience",
+        "title": "产品实习生",
+        "org": "旧版示例科技有限公司",
+        "role": "产品实习生",
+        "start": "2021.07",
+        "end": "2021.12",
+        "bullets": [
+          "负责需求调研，[[旧重点成果]]整理 20 条用户反馈。",
+          "参与版本验收与上线复盘。"
+        ],
+        "tags": []
+      }
+    ]
+  },
+  "resumes": [
+    {
+      "id": "res_legacy_master",
+      "name": "旧版主简历",
+      "kind": "master",
+      "jobId": null,
+      "content": {
+        "basic": {
+          "name": "旧版用户",
+          "title": "产品经理",
+          "email": "legacy.user@example.com",
+          "phone": "13800000000",
+          "location": "南京",
+          "summary": "旧版数据：负责需求调研与版本跟进。"
+        },
+        "skills": [
+          "需求分析",
+          "SQL"
+        ],
+        "items": [
+          {
+            "id": "legacy_exp_1",
+            "type": "experience",
+            "title": "产品实习生",
+            "org": "旧版示例科技有限公司",
+            "role": "产品实习生",
+            "start": "2021.07",
+            "end": "2021.12",
+            "bullets": [
+              "负责需求调研，[[旧重点成果]]整理 20 条用户反馈。",
+              "参与版本验收与上线复盘。"
+            ],
+            "tags": []
+          }
+        ]
+      },
+      "changes": [],
+      "createdAt": "2025-01-10T08:00:00.000Z",
+      "updatedAt": "2025-01-10T08:00:00.000Z"
+    },
+    {
+      "id": "res_legacy_tailored",
+      "name": "旧版岗位定制版",
+      "kind": "tailored",
+      "jobId": "job_legacy",
+      "content": {
+        "basic": {
+          "name": "旧版用户",
+          "title": "产品经理",
+          "email": "legacy.user@example.com",
+          "phone": "13800000000",
+          "location": "南京",
+          "summary": "旧版定制数据：负责需求调研与版本跟进。"
+        },
+        "skills": [
+          "需求分析",
+          "SQL"
+        ],
+        "items": [
+          {
+            "id": "legacy_exp_1",
+            "type": "experience",
+            "title": "产品实习生",
+            "org": "旧版示例科技有限公司",
+            "role": "产品实习生",
+            "start": "2021.07",
+            "end": "2021.12",
+            "bullets": [
+              "负责需求调研，[[旧重点成果]]整理 20 条用户反馈。"
+            ],
+            "tags": []
+          }
+        ]
+      },
+      "changes": [],
+      "createdAt": "2025-01-11T08:00:00.000Z",
+      "updatedAt": "2025-01-11T08:00:00.000Z"
+    },
+    {
+      "id": "res_legacy_orphan",
+      "name": "旧岗位版（岗位已删）",
+      "kind": "tailored",
+      "jobId": "job_deleted_legacy",
+      "content": {
+        "basic": {
+          "name": "旧版用户",
+          "title": "产品经理"
+        },
+        "skills": [],
+        "items": []
+      },
+      "changes": [],
+      "createdAt": "2025-01-12T08:00:00.000Z",
+      "updatedAt": "2025-01-12T08:00:00.000Z"
+    }
+  ],
+  "jobs": [
+    {
+      "id": "job_legacy",
+      "company": "旧版示例科技有限公司",
+      "title": "产品经理",
+      "jdText": "负责需求调研、版本跟进与上线复盘。",
+      "status": "new",
+      "tailoredResumeId": "res_legacy_tailored",
+      "createdAt": "2025-01-10T08:00:00.000Z",
+      "updatedAt": "2025-01-11T08:00:00.000Z"
+    },
+    {
+      "id": "job_legacy_broken",
+      "company": "旧版失效关联示例公司",
+      "title": "失效关联岗位",
+      "jdText": "用于验证 useTailoredResume=true 但简历不存在时安全关闭。",
+      "useTailoredResume": true,
+      "tailoredResumeId": "res_missing_legacy",
+      "createdAt": "2025-01-10T08:00:00.000Z",
+      "updatedAt": "2025-01-11T08:00:00.000Z"
+    }
+  ],
+  "applications": [
+    {
+      "id": "app_legacy_1",
+      "jobId": "job_legacy",
+      "resumeId": "res_legacy_tailored",
+      "stage": "resume_sent",
+      "resumeSnapshot": null,
+      "events": [],
+      "interviews": [],
+      "createdAt": "2025-01-12T08:00:00.000Z",
+      "updatedAt": "2025-01-12T08:00:00.000Z"
+    }
+  ],
+  "interviews": [],
+  "reviews": []
+}

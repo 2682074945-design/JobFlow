@@ -1,0 +1,197 @@
+{
+  "fixtureId": "acceptance-links-v1",
+  "sanitized": true,
+  "links": [
+    {
+      "id": "lnk_gh",
+      "type": "github",
+      "label": "GitHub",
+      "url": "https://github.com/example-org/interview-assistant-demo",
+      "projectTitle": "小满模拟面试助手",
+      "itemId": "item_xiaoman"
+    },
+    {
+      "id": "lnk_demo",
+      "type": "demo",
+      "label": "在线演示",
+      "url": "https://demo.example.com/interview-assistant?from=resume&scene=preview",
+      "projectTitle": "小满模拟面试助手",
+      "itemId": "item_xiaoman"
+    },
+    {
+      "id": "lnk_portfolio",
+      "type": "portfolio",
+      "label": "作品集",
+      "url": "https://portfolio.example.com/linzhixia/interview-assistant",
+      "projectTitle": "小满模拟面试助手",
+      "itemId": "item_xiaoman"
+    },
+    {
+      "id": "lnk_custom",
+      "type": "custom",
+      "label": "案例复盘",
+      "url": "https://docs.example.com/interview-assistant-case",
+      "projectTitle": "小满模拟面试助手",
+      "itemId": "item_xiaoman"
+    },
+    {
+      "id": "lnk_campus_demo",
+      "type": "demo",
+      "label": "演示",
+      "url": "https://demo.example.com/campus-dashboard",
+      "projectTitle": "校园活动数据看板",
+      "itemId": "proj_campus"
+    }
+  ],
+  "allowedTypes": [
+    "github",
+    "demo",
+    "portfolio",
+    "custom"
+  ],
+  "invalidLinks": [
+    {
+      "id": "bad_js",
+      "type": "custom",
+      "label": "脚本链接",
+      "url": "javascript:alert(1)",
+      "expected": "reject-or-strip"
+    },
+    {
+      "id": "bad_data",
+      "type": "custom",
+      "label": "数据链接",
+      "url": "data:text/html,<script>alert(1)</script>",
+      "expected": "reject-or-strip"
+    },
+    {
+      "id": "bad_file",
+      "type": "custom",
+      "label": "本地文件",
+      "url": "file:///etc/passwd",
+      "expected": "reject-or-strip"
+    },
+    {
+      "id": "bad_ftp",
+      "type": "custom",
+      "label": "FTP",
+      "url": "ftp://example.com/resume.pdf",
+      "expected": "reject-or-strip"
+    },
+    {
+      "id": "bad_empty",
+      "type": "github",
+      "label": "空链接",
+      "url": "   ",
+      "expected": "reject-or-strip"
+    },
+    {
+      "id": "bad_text",
+      "type": "custom",
+      "label": "非链接文本",
+      "url": "请访问我的主页",
+      "expected": "reject-or-strip"
+    }
+  ],
+  "displayExpectations": {
+    "compactByProjectTitle": true,
+    "titleShownOncePerProject": true,
+    "labels": [
+      "GitHub",
+      "在线演示",
+      "作品集",
+      "案例复盘"
+    ],
+    "maxLinesWhenCompact": 2,
+    "rawLongUrlNotShownAsVisibleText": true,
+    "anchorRel": "noopener noreferrer",
+    "anchorTarget": "_blank",
+    "mustNotContainVisibleText": [
+      "https://demo.example.com/interview-assistant?from=resume&scene=preview"
+    ]
+  },
+  "pdfExpectations": {
+    "linkAnnotations": [
+      {
+        "url": "https://github.com/example-org/interview-assistant-demo",
+        "page": 1
+      },
+      {
+        "url": "https://demo.example.com/interview-assistant?from=resume&scene=preview",
+        "page": 1
+      },
+      {
+        "url": "https://portfolio.example.com/linzhixia/interview-assistant",
+        "page": 1
+      },
+      {
+        "url": "https://docs.example.com/interview-assistant-case",
+        "page": 1
+      }
+    ],
+    "rawPdfMustContain": [
+      "/Subtype /Link",
+      "/URI"
+    ],
+    "forbidden": [
+      "javascript:",
+      "data:text/html",
+      "file:///"
+    ],
+    "pagination": {
+      "beforeCompressionPages": {
+        "min": 1,
+        "max": 3
+      },
+      "afterCompressionPagesMustNotExceed": 2,
+      "noLinkLostAfterCompression": true
+    }
+  },
+  "mutationSequence": [
+    {
+      "step": "edit",
+      "projectId": "proj_xiaoman",
+      "linkId": "lnk_gh",
+      "patch": {
+        "label": "GitHub 源码"
+      }
+    },
+    {
+      "step": "add",
+      "projectId": "proj_xiaoman",
+      "link": {
+        "type": "demo",
+        "label": "在线演示",
+        "url": "https://demo.example.com/interview-assistant?from=resume&scene=preview"
+      }
+    },
+    {
+      "step": "add",
+      "projectId": "proj_xiaoman",
+      "link": {
+        "type": "portfolio",
+        "label": "作品集",
+        "url": "https://portfolio.example.com/linzhixia/interview-assistant"
+      }
+    },
+    {
+      "step": "add",
+      "projectId": "proj_xiaoman",
+      "link": {
+        "type": "custom",
+        "label": "案例复盘",
+        "url": "https://docs.example.com/interview-assistant-case"
+      }
+    },
+    {
+      "step": "delete",
+      "projectId": "proj_xiaoman",
+      "linkId": "lnk_custom"
+    },
+    {
+      "step": "save-reload",
+      "expect": "保留 3 个链接（GitHub 源码、在线演示、作品集）；删除的案例复盘不再出现；项目标题、其他条目与版式保持不变。"
+    }
+  ],
+  "mutationStart": "state-sanitized.json / profile-sanitized.json 的 proj_xiaoman 初始仅含 GitHub 链接 lnk_gh；projectItems 表示四类链接齐全时的展示/PDF 目标状态。"
+}

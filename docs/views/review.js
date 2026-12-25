@@ -1,5 +1,10 @@
 // JobFlow — 真实面试复盘（逐字稿 → 问答切分 → 逐题点评 → 复盘记录）
 // 原生 ES Module，不依赖 web/lib/*，使用 ctx.api / ctx.getState / ctx.refresh / ctx.toast / ctx.confirm / ctx.params。
+import {
+  reverseIntentLabel,
+  boundaryLabel,
+  summarizeReversesForView,
+} from './interview.js';
 
 const DIMENSIONS = [
   ['content', '内容相关性'],
@@ -107,6 +112,105 @@ function bulletList(items) {
   return `<ul class="review-bullets">${list.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`;
 }
 
+function reverseItemHtml(item, { detail = false } = {}) {
+  const boundaryTone = item.boundary === 'no_commitment' ? 'badge-warn' : item.boundary === 'needs_confirmation' ? 'badge-info' : 'badge-success';
+  const cites = Array.isArray(item.citations) && item.citations.length
+    ? `<div class="review-reverse-cites">${item.citations
+        .map((c) => `<span class="review-reverse-cite">引用原句：「${esc(c && c.quote ? c.quote : '')}」</span>`)
+        .join('')}</div>`
+    : '';
+  const links = [];
+  if (item.interviewId) {
+    links.push(
+      `<a class="review-reverse-link" data-testid="${detail ? 'review-detail-reverse-open' : 'review-reverse-open'}" href="#/interview?id=${encodeURIComponent(item.interviewId)}">查看模拟面试报告</a>`
+    );
+  }
+  if (item.jobId) {
+    links.push(
+      `<a class="review-reverse-link" href="#/interview?jobId=${encodeURIComponent(item.jobId)}&amp;from=review">用该岗位再练一场</a>`
+    );
+  }
+  return `<article class="review-reverse-item" data-testid="${detail ? 'review-detail-reverse-item' : 'review-reverse-item'}" data-intent="${esc(item.intent || 'other')}">
+    <div class="review-reverse-item-head">
+      <span class="badge badge-muted">${esc(item.intentLabel || reverseIntentLabel(item.intent))}</span>
+      <span class="badge ${boundaryTone}">${esc(boundaryLabel(item.boundary))}</span>
+      ${item.at ? `<span class="muted review-reverse-time">${esc(fmtDateTime(item.at))}</span>` : ''}
+    </div>
+    <div class="review-reverse-q"><span class="muted">我问：</span>${esc(item.question || '')}</div>
+    <div class="review-reverse-a"><span class="muted">面试官回答：</span>${esc(item.answer || '')}</div>
+    ${cites}
+    ${links.length ? `<div class="review-reverse-links">${links.join('')}</div>` : ''}
+  </article>`;
+}
+
+/** 按岗位聚合展示模拟面试反问（按 interview.jobId 分组）。 */
+export function renderReverseAggregateHtml(state = {}) {
+  const interviews = Array.isArray(state.interviews) ? state.interviews : [];
+  const jobs = Array.isArray(state.jobs) ? state.jobs : [];
+  const summary = summarizeReversesForView({ interviews, jobs });
+  if (!summary.total) {
+    return `<section class="card review-reverse-section" data-testid="review-reverse-section">
+      <div class="section-head"><h3 class="section-title">我的反问</h3><span class="muted">按岗位聚合 · 共 0 条</span></div>
+      <div class="empty">还没有模拟面试反问记录。在模拟面试中提交反问后，会按岗位汇总到这里。</div>
+    </section>`;
+  }
+  const groupsHtml = summary.groups
+    .map((group) => `<div class="review-reverse-group" data-testid="review-reverse-group" data-job-id="${esc(group.jobId || '')}">
+      <div class="review-reverse-group-head">
+        <h4 class="mini-title">${esc(group.jobTitle)}${group.company ? ` · ${esc(group.company)}` : ''}</h4>
+        <span class="muted">${group.count} 条</span>
+      </div>
+      <div class="review-reverse-list">${group.items.map((it) => reverseItemHtml({ ...it, jobId: group.jobId })).join('')}</div>
+    </div>`)
+    .join('');
+  return `<section class="card review-reverse-section" data-testid="review-reverse-section">
+    <div class="section-head"><h3 class="section-title">我的反问</h3><span class="muted">按岗位聚合 · 共 ${summary.total} 条</span></div>
+    <div class="review-reverse-groups">${groupsHtml}</div>
+  </section>`;
+}
+
+/** 复盘详情页内的“我的反问”区块（优先匹配同岗位，未匹配时展示全部反问）。 */
+export function renderDetailReverseHtml(review, state = {}) {
+  const interviews = Array.isArray(state.interviews) ? state.interviews : [];
+  const jobs = Array.isArray(state.jobs) ? state.jobs : [];
+  const summary = summarizeReversesForView({ interviews, jobs });
+  const items = [];
+  if (summary.total) {
+    const company = String((review && review.company) || '').trim().toLowerCase();
+    const role = String((review && review.role) || '').trim().toLowerCase();
+    if (company || role) {
+      const matchedJobIds = new Set();
+      for (const job of jobs) {
+        if (!job || !job.id) continue;
+        const jc = String(job.company || '').trim().toLowerCase();
+        const jt = String(job.title || '').trim().toLowerCase();
+        const companyHit = Boolean(company && jc && (jc.includes(company) || company.includes(jc)));
+        const roleHit = Boolean(role && jt && (jt.includes(role) || role.includes(jt)));
+        const ok = company && role ? companyHit && roleHit : company ? companyHit : roleHit;
+        if (ok) matchedJobIds.add(job.id);
+      }
+      for (const group of summary.groups) {
+        if (group.jobId && matchedJobIds.has(group.jobId)) {
+          items.push(...group.items.map((it) => ({ ...it, jobId: group.jobId })));
+        }
+      }
+    }
+  }
+  if (!items.length) {
+    for (const group of summary.groups) {
+      items.push(...group.items.map((it) => ({ ...it, jobId: group.jobId })));
+    }
+  }
+  const selected = items.slice(0, 8);
+  const body = selected.length
+    ? selected.map((it) => reverseItemHtml(it, { detail: true })).join('')
+    : '<div class="empty">还没有模拟反问记录。在模拟面试结尾或过程中记录反问后，会显示在这里。</div>';
+  return `<div class="review-detail-reverse" data-testid="review-detail-reverse">
+    <h4 class="mini-title">我的反问</h4>
+    <div class="review-detail-reverse-list">${body}</div>
+  </div>`;
+}
+
 let activeCleanup = null;
 
 export default {
@@ -202,6 +306,7 @@ export default {
             ${detail ? detailHtml(detail) : ui.loadingDetail ? '<section class="card review-detail-empty"><div class="empty">正在加载复盘详情…</div></section>' : emptyDetailHtml()}
           </div>
         </div>
+        ${renderReverseAggregateHtml(getState())}
       </div>`;
       bind();
     }
@@ -209,7 +314,6 @@ export default {
     function formHtml() {
       return `<section class="card review-form-card">
         <h3 class="section-title">复盘一场真实面试</h3>
-        <p class="muted review-form-tip">支持「面试官：/候选人：」「问：/答：」、空行分段等逐字稿格式；没有明显结构时也会按句子交替切分。</p>
         <div class="review-form-grid">
           <div class="field">
             <label class="label" for="review-title">标题（可选）</label>
@@ -232,6 +336,10 @@ export default {
           <label class="label" for="review-transcript">面试逐字稿</label>
           <textarea id="review-transcript" class="textarea review-transcript" data-testid="review-transcript" rows="12" placeholder="面试官：请先做一个自我介绍。&#10;候选人：我是……&#10;面试官：请讲一个你主导的项目。&#10;候选人：……">${esc(form.transcript)}</textarea>
         </div>
+        <details class="review-format-help">
+          <summary class="muted">逐字稿格式说明</summary>
+          <p class="muted">支持「面试官：/候选人：」「问：/答：」、空行分段等格式；没有明显结构时也会按句子交替切分。</p>
+        </details>
         <div class="review-form-actions">
           <span class="muted review-char-count" data-role="char-count">逐字稿 ${form.transcript.trim().length} 字</span>
           <button type="button" class="btn btn-primary" data-testid="review-analyze" ${ui.analyzing ? 'disabled' : ''}>
@@ -280,7 +388,7 @@ export default {
       return `<section class="card review-detail-empty">
         <div class="empty">
           <strong>暂无复盘详情</strong>
-          <p>从左侧选择一条复盘记录查看逐题分析，或先粘贴面试逐字稿开始新的复盘。</p>
+          <p>选择一条复盘记录查看逐题分析；还没有记录时，先粘贴逐字稿开始新的复盘。</p>
         </div>
       </section>`;
     }
@@ -361,6 +469,7 @@ export default {
           <h4 class="mini-title">逐题回顾（${items.length} 题）</h4>
           <div class="review-items">${itemsHtml}</div>
         </div>
+        ${renderDetailReverseHtml(review, getState())}
         ${review.transcript ? `<details class="review-transcript-origin"><summary>查看原始逐字稿</summary><div class="review-transcript-origin-body">${esc(review.transcript)}</div></details>` : ''}
       </section>`;
     }

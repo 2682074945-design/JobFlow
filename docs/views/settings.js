@@ -49,24 +49,32 @@ export default {
         return `
           <div class="mode-head">
             <span class="mode-badge mode-badge-demo">演示模式</span>
-            <h3 class="section-title">当前模式：demo（示例数据 + 模拟 AI）</h3>
+            <h3 class="section-title">演示模式（示例数据 + 模拟 AI）</h3>
           </div>
-          <p class="muted">当前页面运行在静态演示模式：不连接本地服务、不发起外部网络请求。示例数据保存在本机浏览器的 localStorage（键 <code>${DEMO_STORAGE_KEY}</code>），刷新后修改仍在；AI 功能全部由本机确定性模拟生成，无需也不能使用真实 API Key。</p>
-          <p class="field-hint muted">想使用真实模型？请在本地运行 <code>npm start</code> 打开工作台，在设置中填写通义千问 API Key。</p>`;
+          <p class="muted">当前页面使用示例数据与本机模拟 AI，不连接本地服务，也不发起外部网络请求；修改保存在浏览器中，刷新后仍在。演示模式不能使用真实 API Key。</p>
+          <p class="field-hint muted">想使用真实模型？请在本地运行 <code>npm start</code> 打开工作台并填写 API Key。</p>
+          <details class="advanced">
+            <summary>技术详情</summary>
+            <p class="field-hint muted">示例数据保存在浏览器 <code>localStorage</code>（键 <code>${DEMO_STORAGE_KEY}</code>）；AI 结果由本机确定性模拟生成。</p>
+          </details>`;
       }
       if (m.mode === 'mock') {
         return `
           <div class="mode-head">
             <span class="mode-badge mode-badge-mock">模拟 AI</span>
-            <h3 class="section-title">当前模式：mock（未配置 API Key，AI 结果为模拟）</h3>
+            <h3 class="section-title">模拟模式（未配置 API Key）</h3>
           </div>
-          <p class="muted">模式来源：本地服务读取 <code>data/settings.json</code> 与环境变量 <code>QWEN_API_KEY</code> / <code>DASHSCOPE_API_KEY</code>，磁盘设置优先于环境变量。当前没有检测到可用 Key，所有 AI 接口都会返回确定性的模拟结果（<code>source: mock</code>），页面可用但不会调用真实模型。</p>
-          <p class="field-hint muted">在下方填写通义千问 API Key 并保存后，将切换为 live 真实模型模式。</p>`;
+          <p class="muted">当前没有检测到可用 API Key，所有 AI 接口会返回本机模拟结果，不会调用真实模型。</p>
+          <p class="field-hint muted">在下方填写通义千问 API Key 并保存后，即可切换为在线模型。</p>
+          <details class="advanced">
+            <summary>技术详情</summary>
+            <p class="field-hint muted">配置来自本机 <code>data/settings.json</code> 或环境变量 <code>QWEN_API_KEY</code> / <code>DASHSCOPE_API_KEY</code>（磁盘设置优先）；当前 AI 响应标记为 <code>source: mock</code>。</p>
+          </details>`;
       }
       return `
         <div class="mode-head">
           <span class="mode-badge mode-badge-live">AI 已连接</span>
-          <h3 class="section-title">当前模式：live（已配置 API Key，使用真实模型）</h3>
+          <h3 class="section-title">在线模型（已配置 API Key）</h3>
         </div>
         <div class="mode-grid">
           <div class="mode-item"><span class="label">模式来源</span><strong>本地设置 / 环境变量已配置 Key</strong></div>
@@ -84,7 +92,7 @@ export default {
       const hint = q('#apikey-hint');
       if (input) {
         if (m.mode === 'demo') {
-          input.placeholder = '演示模式无需填写 API Key（填写也不会发起真实请求）';
+          input.placeholder = '演示模式无需填写 API Key';
         } else if (m.hasKey) {
           input.placeholder = `已配置：${m.apiKeyMask || 'sk-***'}（留空表示不修改）`;
         } else {
@@ -93,11 +101,11 @@ export default {
       }
       if (hint) {
         if (m.mode === 'demo') {
-          hint.textContent = '演示模式：Key 不会被使用或发送；重置演示数据后可恢复初始状态。';
+          hint.textContent = '演示模式不会使用或发送 Key。';
         } else if (m.hasKey) {
-          hint.textContent = `当前已配置 API Key：${m.apiKeyMask || 'sk-***'}。出于安全考虑不回显明文，留空保存表示不修改 Key。`;
+          hint.textContent = `当前已配置 API Key：${m.apiKeyMask || 'sk-***'}。保存后不回显明文，留空表示不修改。`;
         } else {
-          hint.textContent = '尚未配置 API Key。Key 只会保存在本机 data/settings.json，绝不上传到其他服务器。';
+          hint.textContent = '尚未配置 API Key。Key 只保存在本机，不会上传到其他服务器。';
         }
       }
       const clearBtn = q('#settings-clear-key');
@@ -318,7 +326,7 @@ export default {
     async function resetDemo(btn) {
       const ok = await ctx.confirm({
         title: '重置演示数据',
-        message: '将清除本机浏览器中的全部演示修改（localStorage 键 jobflow-demo-v2），并恢复为初始示例数据，页面会重新加载。确定继续吗？',
+        message: '将清除浏览器中的演示修改并恢复示例数据，页面会重新加载。确定继续吗？',
         confirmText: '重置并刷新',
         danger: true,
       });
@@ -347,12 +355,12 @@ export default {
           <div class="card-head">
             <div>
               <h3 class="section-title">通义千问 API Key 与模型</h3>
-              <p class="muted">填写 DashScope（通义千问）API Key 后即可使用真实模型；不填 Key 也能以模拟 AI 完整体验全部功能。</p>
+              <p class="muted">填写 DashScope（通义千问）API Key 后可使用真实模型；不填 Key 也可以模拟模式体验。</p>
             </div>
           </div>
           <form id="settings-form" class="stack" novalidate autocomplete="off">
             <label class="field">
-              <span class="label">API Key（password 输入，保存后不回显）</span>
+              <span class="label">API Key</span>
               <input class="input" type="password" id="settings-apikey" data-testid="settings-apikey" autocomplete="new-password" spellcheck="false" aria-describedby="apikey-hint" placeholder="输入通义千问 API Key">
             </label>
             <p class="field-hint muted" id="apikey-hint"></p>
@@ -370,7 +378,7 @@ export default {
               <label class="field"><span class="label">文本模型</span><input class="input" id="settings-textmodel" data-testid="settings-textmodel" placeholder="qwen-plus" autocomplete="off"></label>
               <label class="field"><span class="label">图片理解模型（可选）</span><input class="input" id="settings-visionmodel" data-testid="settings-visionmodel" placeholder="qwen-vl-plus" autocomplete="off"></label>
             </div>
-            <p class="field-hint muted">通常保持默认即可；如使用代理或兼容接口，请确认其兼容 OpenAI <code>/chat/completions</code> 协议。修改后点击上方「保存设置」。</p>
+            <p class="field-hint muted">通常保持默认即可。修改后点击上方「保存设置」。</p>
           </details>
 
           <div class="test-result" id="settings-test-result" data-testid="settings-test-result" aria-live="polite"></div>
@@ -378,7 +386,7 @@ export default {
           <div class="privacy-note">
             <strong>${icons.info} 隐私与数据说明：</strong>
             <ul>
-              <li>API Key 只保存在本机 <code>data/settings.json</code>，不会上传到任何服务器，浏览器接口也绝不返回 Key 明文。</li>
+              <li>API Key 只保存在本机，不会上传到其他服务器，浏览器接口也不会返回 Key 明文。</li>
               <li>AI 功能只发送你当前操作所需的最小资料范围：经历库 / 当前简历内容、当前岗位 JD / 岗位信息，以及你正在作答的面试题目与回答；不会发送与当前操作无关的数据。</li>
               <li>所有求职数据（经历、简历、岗位、投递、模拟面试、复盘）都保存在本机，可随时在下方导出备份。</li>
             </ul>
@@ -389,30 +397,30 @@ export default {
           <div class="card-head">
             <div>
               <h3 class="section-title">数据管理</h3>
-              <p class="muted">导出的 JSON 包含经历库、简历、岗位、投递、模拟面试与复盘，可用于备份或迁移到另一台电脑。</p>
+              <p class="muted">备份包含经历库、简历、岗位、投递、模拟面试与复盘，可用于备份或迁移到另一台电脑。</p>
             </div>
           </div>
           <div class="data-grid">
             <div class="data-block">
               <h4 class="data-title">${icons.download} 导出备份</h4>
-              <p class="muted">下载完整数据 JSON（文件名 jobflow-backup-日期.json）。</p>
-              <button type="button" class="btn btn-ghost" data-action="export" data-testid="data-export">${icons.download} 导出备份 JSON</button>
+              <p class="muted">下载完整备份文件（jobflow-backup-日期.json）。</p>
+              <button type="button" class="btn btn-ghost" data-action="export" data-testid="data-export">${icons.download} 导出备份</button>
             </div>
             <div class="data-block">
               <h4 class="data-title">${icons.upload} 导入备份</h4>
-              <p class="muted">选择之前导出的备份 JSON。导入前会自动备份当前数据；格式校验失败不会改动现有数据。</p>
+              <p class="muted">选择之前导出的备份文件；导入前会自动备份当前数据，校验失败不会改动现有数据。</p>
               <label class="field">
                 <span class="label">备份文件（.json）</span>
                 <input class="input" type="file" id="data-import-file" data-testid="data-import-file" accept=".json,application/json">
               </label>
               <div class="row">
-                <button type="button" class="btn btn-primary" data-action="import" data-testid="data-import-btn">${icons.upload} 读取并导入</button>
+                <button type="button" class="btn btn-primary" data-action="import" data-testid="data-import-btn">${icons.upload} 导入备份</button>
               </div>
               <p class="field-hint muted" id="import-note" data-testid="import-note">尚未导入备份文件。</p>
             </div>
             <div class="data-block data-danger" id="demo-reset-block" hidden>
               <h4 class="data-title">${icons.refresh} 重置演示数据</h4>
-              <p class="muted">演示模式下的修改保存在本机浏览器 localStorage（键 <code>${DEMO_STORAGE_KEY}</code>）。重置后将清空这些修改并恢复为示例数据。</p>
+              <p class="muted">演示模式下的修改保存在浏览器中；重置后将清空这些修改并恢复示例数据。</p>
               <button type="button" class="btn btn-danger" data-action="reset-demo" data-testid="demo-reset">${icons.refresh} 重置演示数据</button>
             </div>
           </div>

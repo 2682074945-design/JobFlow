@@ -1,13 +1,15 @@
-// Mock AI 总入口：合并 resume / jobs / interview 的处理器
+// Mock AI 总入口：合并 resume / jobs / interview / resume-skills 的处理器
 import { handlers as resumeHandlers } from './resume.mjs'
 import { handlers as jobHandlers } from './jobs.mjs'
 import { handlers as interviewHandlers } from './interview.mjs'
+import { handlers as resumeSkillHandlers } from './resume-skills.mjs'
 import { deepClone } from '../../resume/rules.mjs'
 
 export const handlers = {
   ...resumeHandlers,
   ...jobHandlers,
-  ...interviewHandlers
+  ...interviewHandlers,
+  ...resumeSkillHandlers
 }
 
 function normalizePayload(payload) {
@@ -42,3 +44,9 @@ export function mockRespond(task, payload = {}) {
 }
 
 export default { handlers, mockRespond }
+
+// ===== P0 W1：注册 interview.memory mock handler =====
+import { handlers as interviewMemoryHandlers } from './interview-memory.mjs'
+for (const [taskName, handler] of Object.entries(interviewMemoryHandlers)) {
+  handlers[taskName] = handler
+}

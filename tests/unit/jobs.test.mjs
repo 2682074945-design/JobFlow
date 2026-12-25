@@ -22,7 +22,9 @@ import {
 } from '../../packages/jobs/analyze.mjs';
 import {
   normalizeGreeting,
+  mergeGreetingProfile,
   GREETING_SYSTEM_PROMPT,
+  REVISE_GREETING_SYSTEM_PROMPT,
   buildGreetingUserPrompt
 } from '../../packages/jobs/greeting.mjs';
 import {
@@ -244,6 +246,78 @@ test('job.greeting 生成 3–5 句中文话术与 tips，且不编造简历外�
   assert.ok(!Number.isNaN(Date.parse(normalized.updatedAt)));
   assert.ok(GREETING_SYSTEM_PROMPT.includes('严禁编造'));
   assert.ok(buildGreetingUserPrompt(job, SAMPLE_PROFILE).includes('小林'));
+});
+
+test('D1 mergeGreetingProfile：身份/城市意向/经历字段级合并且不修改入参', () => {
+  const source = {
+    basic: {
+      name: '简历名',
+      phone: '',
+      email: 'resume@example.com',
+      location: '北京',
+      title: '旧求职意向',
+      summary: ''
+    },
+    skills: ['Vue'],
+    skillLines: [],
+    items: []
+  };
+  const profile = {
+    basic: {
+      name: '经历库名',
+      phone: '13800000000',
+      email: '',
+      location: '',
+      title: '新求职意向',
+      summary: '经历库摘要'
+    },
+    skills: [],
+    skillLines: ['专业技能：数据分析'],
+    items: [{ id: 'p1', type: 'experience', org: '经历库公司', role: '产品实习生' }]
+  };
+  const sourceSnapshot = JSON.stringify(source);
+  const profileSnapshot = JSON.stringify(profile);
+  const merged = mergeGreetingProfile(source, profile);
+  assert.equal(merged.basic.name, '经历库名');
+  assert.equal(merged.basic.phone, '13800000000');
+  assert.equal(merged.basic.email, 'resume@example.com');
+  assert.equal(merged.basic.location, '北京');
+  assert.equal(merged.basic.title, '新求职意向');
+  assert.equal(merged.basic.summary, '经历库摘要');
+  assert.equal(merged.items[0].org, '经历库公司');
+  assert.deepEqual(merged.skills, ['Vue']);
+  assert.equal(merged.skillLines.length, 1);
+  assert.equal(JSON.stringify(source), sourceSnapshot, '不得修改所选来源');
+  assert.equal(JSON.stringify(profile), profileSnapshot, '不得修改经历库');
+
+  const filled = mergeGreetingProfile(
+    {
+      basic: { name: '来源名', summary: '来源摘要', location: '上海', title: '来源意向' },
+      skills: ['CSS'],
+      skillLines: ['工具：Figma'],
+      items: [{ id: 's1', type: 'project', org: '来源项目' }]
+    },
+    profile
+  );
+  assert.equal(filled.basic.name, '经历库名');
+  assert.equal(filled.basic.location, '上海', 'profile 城市为空时保留来源值');
+  assert.equal(filled.basic.title, '新求职意向', 'profile 求职意向非空时覆盖来源值');
+  assert.equal(filled.basic.summary, '来源摘要');
+  assert.equal(filled.items[0].org, '来源项目');
+  assert.deepEqual(filled.skills, ['CSS']);
+  assert.equal(filled.skillLines[0].content, 'Figma');
+});
+
+test('D3 话术提示词：禁用城市/求职意向，禁止把岗位 JD 写成个人经历', () => {
+  for (const prompt of [GREETING_SYSTEM_PROMPT, REVISE_GREETING_SYSTEM_PROMPT]) {
+    assert.match(prompt, /城市\/所在地/);
+    assert.match(prompt, /求职意向/);
+    assert.match(prompt, /期望工作地点/);
+    assert.match(prompt, /不得出现在话术中/);
+    assert.match(prompt, /不得提及/);
+    assert.match(prompt, /岗位 JD/);
+    assert.match(prompt, /个人已经具备的经历|个人经历\/能力/);
+  }
 });
 
 // ------------------------- mock: analytics.weekly -------------------------

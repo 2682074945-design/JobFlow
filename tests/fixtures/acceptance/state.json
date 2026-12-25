@@ -1,0 +1,1230 @@
+{
+  "schemaVersion": 2,
+  "exportedAt": "2026-12-24T12:00:00.000Z",
+  "profile": {
+    "basic": {
+      "name": "林知夏",
+      "title": "AI 产品经理",
+      "email": "lin.zhixia@example.com",
+      "phone": "13800000000",
+      "location": "杭州",
+      "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长需求分析与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+      "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+    },
+    "layout": {
+      "fontSize": 10,
+      "lineHeight": 1.35,
+      "marginMm": 10,
+      "spacing": 1
+    },
+    "customFields": [
+      {
+        "label": "政治面貌",
+        "value": "共青团员"
+      },
+      {
+        "label": "期望城市",
+        "value": "杭州"
+      }
+    ],
+    "skills": [
+      "需求分析",
+      "用户研究",
+      "Prompt 工程",
+      "数据分析",
+      "SQL"
+    ],
+    "skillLines": [
+      {
+        "label": "产品与协作",
+        "content": "需求分析、用户研究、Figma"
+      },
+      {
+        "label": "数据与 AI",
+        "content": "Prompt 工程、数据分析、SQL"
+      }
+    ],
+    "items": [
+      {
+        "id": "item_xinghe",
+        "type": "experience",
+        "title": "AI 产品经理",
+        "org": "星河示例科技有限公司",
+        "role": "AI 产品经理",
+        "start": "2022.07",
+        "end": "至今",
+        "bullets": [
+          "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师。",
+          "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+          "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "item_xiaoman",
+        "type": "project",
+        "title": "小满模拟面试助手",
+        "org": "个人项目",
+        "role": "项目负责人",
+        "start": "2023.09",
+        "end": "2023.12",
+        "bullets": [
+          "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+          "推动需求落地，报告生成成功率达到 96%。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "item_edu",
+        "type": "education",
+        "title": "信息管理与信息系统",
+        "org": "江州大学",
+        "role": "本科",
+        "start": "2018.09",
+        "end": "2022.06",
+        "bullets": [
+          "主修数据库原理与统计学，GPA 3.7/4.0。"
+        ],
+        "tags": []
+      }
+    ],
+    "sectionOrder": [
+      "summary",
+      "experience",
+      "project",
+      "education",
+      "skills",
+      "sec_campus"
+    ],
+    "sectionTitles": {
+      "summary": "个人优势",
+      "experience": "工作经历",
+      "project": "项目经历",
+      "education": "教育经历",
+      "skills": "专业技能"
+    },
+    "customSections": [
+      {
+        "id": "sec_campus",
+        "title": "校园经历",
+        "kind": "lines",
+        "lines": [
+          "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+        ],
+        "items": []
+      }
+    ],
+    "links": [
+      {
+        "id": "lnk_gh",
+        "type": "github",
+        "label": "GitHub",
+        "url": "https://github.com/example-org/interview-assistant-demo",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "item_xiaoman"
+      }
+    ]
+  },
+  "resumes": [
+    {
+      "id": "res_master",
+      "name": "主简历 · 林知夏",
+      "kind": "master",
+      "jobId": null,
+      "content": {
+        "basic": {
+          "name": "林知夏",
+          "title": "AI 产品经理",
+          "email": "lin.zhixia@example.com",
+          "phone": "13800000000",
+          "location": "杭州",
+          "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长需求分析与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+          "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+        },
+        "layout": {
+          "fontSize": 10,
+          "lineHeight": 1.35,
+          "marginMm": 10,
+          "spacing": 1
+        },
+        "customFields": [
+          {
+            "label": "政治面貌",
+            "value": "共青团员"
+          },
+          {
+            "label": "期望城市",
+            "value": "杭州"
+          }
+        ],
+        "skills": [
+          "需求分析",
+          "用户研究",
+          "Prompt 工程",
+          "数据分析",
+          "SQL"
+        ],
+        "skillLines": [
+          {
+            "label": "产品与协作",
+            "content": "需求分析、用户研究、Figma"
+          },
+          {
+            "label": "数据与 AI",
+            "content": "Prompt 工程、数据分析、SQL"
+          }
+        ],
+        "items": [
+          {
+            "id": "item_xinghe",
+            "type": "experience",
+            "title": "AI 产品经理",
+            "org": "星河示例科技有限公司",
+            "role": "AI 产品经理",
+            "start": "2022.07",
+            "end": "至今",
+            "bullets": [
+              "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师。",
+              "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+              "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_xiaoman",
+            "type": "project",
+            "title": "小满模拟面试助手",
+            "org": "个人项目",
+            "role": "项目负责人",
+            "start": "2023.09",
+            "end": "2023.12",
+            "bullets": [
+              "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+              "推动需求落地，报告生成成功率达到 96%。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_edu",
+            "type": "education",
+            "title": "信息管理与信息系统",
+            "org": "江州大学",
+            "role": "本科",
+            "start": "2018.09",
+            "end": "2022.06",
+            "bullets": [
+              "主修数据库原理与统计学，GPA 3.7/4.0。"
+            ],
+            "tags": []
+          }
+        ],
+        "sectionOrder": [
+          "summary",
+          "experience",
+          "project",
+          "education",
+          "skills",
+          "sec_campus"
+        ],
+        "sectionTitles": {
+          "summary": "个人优势",
+          "experience": "工作经历",
+          "project": "项目经历",
+          "education": "教育经历",
+          "skills": "专业技能"
+        },
+        "customSections": [
+          {
+            "id": "sec_campus",
+            "title": "校园经历",
+            "kind": "lines",
+            "lines": [
+              "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+            ],
+            "items": []
+          }
+        ],
+        "links": [
+          {
+            "id": "lnk_gh",
+            "type": "github",
+            "label": "GitHub",
+            "url": "https://github.com/example-org/interview-assistant-demo",
+            "projectTitle": "小满模拟面试助手",
+            "itemId": "item_xiaoman"
+          }
+        ]
+      },
+      "changes": [],
+      "note": "虚构脱敏主简历",
+      "createdAt": "2026-12-20T09:00:00.000Z",
+      "updatedAt": "2026-12-24T09:00:00.000Z",
+      "revision": 1,
+      "history": [],
+      "parentResumeId": null,
+      "sourceRevision": null
+    },
+    {
+      "id": "res_tailored_ai",
+      "name": "示例未来科技 · AI 产品经理定制版",
+      "kind": "tailored",
+      "jobId": "job_ai_pm",
+      "content": {
+        "basic": {
+          "name": "林知夏",
+          "title": "AI 产品经理",
+          "email": "lin.zhixia@example.com",
+          "phone": "13800000000",
+          "location": "杭州",
+          "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长 AI 产品需求分析、Prompt 评测与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+          "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+        },
+        "layout": {
+          "fontSize": 10,
+          "lineHeight": 1.35,
+          "marginMm": 10,
+          "spacing": 1
+        },
+        "customFields": [
+          {
+            "label": "政治面貌",
+            "value": "共青团员"
+          },
+          {
+            "label": "期望城市",
+            "value": "杭州"
+          }
+        ],
+        "skills": [
+          "需求分析",
+          "用户研究",
+          "Prompt 工程",
+          "数据分析",
+          "SQL"
+        ],
+        "skillLines": [
+          {
+            "label": "产品与协作",
+            "content": "需求分析、用户研究、Figma"
+          },
+          {
+            "label": "数据与 AI",
+            "content": "Prompt 工程、数据分析、SQL"
+          }
+        ],
+        "items": [
+          {
+            "id": "item_xinghe",
+            "type": "experience",
+            "title": "AI 产品经理",
+            "org": "星河示例科技有限公司",
+            "role": "AI 产品经理",
+            "start": "2022.07",
+            "end": "至今",
+            "bullets": [
+              "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师（定制版）。",
+              "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+              "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_xiaoman",
+            "type": "project",
+            "title": "小满模拟面试助手",
+            "org": "个人项目",
+            "role": "项目负责人",
+            "start": "2023.09",
+            "end": "2023.12",
+            "bullets": [
+              "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+              "推动需求落地，报告生成成功率达到 96%。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_edu",
+            "type": "education",
+            "title": "信息管理与信息系统",
+            "org": "江州大学",
+            "role": "本科",
+            "start": "2018.09",
+            "end": "2022.06",
+            "bullets": [
+              "主修数据库原理与统计学，GPA 3.7/4.0。"
+            ],
+            "tags": []
+          }
+        ],
+        "sectionOrder": [
+          "summary",
+          "experience",
+          "project",
+          "education",
+          "skills",
+          "sec_campus"
+        ],
+        "sectionTitles": {
+          "summary": "个人优势",
+          "experience": "工作经历",
+          "project": "项目经历",
+          "education": "教育经历",
+          "skills": "专业技能"
+        },
+        "customSections": [
+          {
+            "id": "sec_campus",
+            "title": "校园经历",
+            "kind": "lines",
+            "lines": [
+              "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+            ],
+            "items": []
+          }
+        ],
+        "links": [
+          {
+            "id": "lnk_gh",
+            "type": "github",
+            "label": "GitHub",
+            "url": "https://github.com/example-org/interview-assistant-demo",
+            "projectTitle": "小满模拟面试助手",
+            "itemId": "item_xiaoman"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "section": "summary",
+          "before": "擅长需求分析与用户研究",
+          "after": "擅长 AI 产品需求分析、Prompt 评测与用户研究",
+          "reason": "对齐岗位关键词"
+        }
+      ],
+      "note": "虚构脱敏定制版",
+      "createdAt": "2026-12-21T09:00:00.000Z",
+      "updatedAt": "2026-12-24T09:30:00.000Z",
+      "revision": 1,
+      "history": [],
+      "parentResumeId": null,
+      "sourceRevision": null
+    },
+    {
+      "id": "res_optimized_ops",
+      "name": "示例北辰科技 · 产品运营优化版",
+      "kind": "optimized",
+      "jobId": "job_ops",
+      "content": {
+        "basic": {
+          "name": "林知夏",
+          "title": "AI 产品经理",
+          "email": "lin.zhixia@example.com",
+          "phone": "13800000000",
+          "location": "杭州",
+          "summary": "[[h:个人优势]]5 年产品经验，擅长用户增长、活动复盘与数据分析。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉用户分层与数据复盘，能推动需求落地并复盘效果。",
+          "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+        },
+        "layout": {
+          "fontSize": 10,
+          "lineHeight": 1.35,
+          "marginMm": 10,
+          "spacing": 1
+        },
+        "customFields": [
+          {
+            "label": "政治面貌",
+            "value": "共青团员"
+          },
+          {
+            "label": "期望城市",
+            "value": "杭州"
+          }
+        ],
+        "skills": [
+          "需求分析",
+          "用户研究",
+          "Prompt 工程",
+          "数据分析",
+          "SQL"
+        ],
+        "skillLines": [
+          {
+            "label": "产品与协作",
+            "content": "需求分析、用户研究、Figma"
+          },
+          {
+            "label": "数据与 AI",
+            "content": "Prompt 工程、数据分析、SQL"
+          }
+        ],
+        "items": [
+          {
+            "id": "item_xinghe",
+            "type": "experience",
+            "title": "AI 产品经理",
+            "org": "星河示例科技有限公司",
+            "role": "AI 产品经理",
+            "start": "2022.07",
+            "end": "至今",
+            "bullets": [
+              "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师。",
+              "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+              "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_xiaoman",
+            "type": "project",
+            "title": "小满模拟面试助手",
+            "org": "个人项目",
+            "role": "项目负责人",
+            "start": "2023.09",
+            "end": "2023.12",
+            "bullets": [
+              "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+              "推动需求落地，报告生成成功率达到 96%。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_edu",
+            "type": "education",
+            "title": "信息管理与信息系统",
+            "org": "江州大学",
+            "role": "本科",
+            "start": "2018.09",
+            "end": "2022.06",
+            "bullets": [
+              "主修数据库原理与统计学，GPA 3.7/4.0。"
+            ],
+            "tags": []
+          }
+        ],
+        "sectionOrder": [
+          "summary",
+          "experience",
+          "project",
+          "education",
+          "skills",
+          "sec_campus"
+        ],
+        "sectionTitles": {
+          "summary": "个人优势",
+          "experience": "工作经历",
+          "project": "项目经历",
+          "education": "教育经历",
+          "skills": "专业技能"
+        },
+        "customSections": [
+          {
+            "id": "sec_campus",
+            "title": "校园经历",
+            "kind": "lines",
+            "lines": [
+              "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+            ],
+            "items": []
+          }
+        ],
+        "links": [
+          {
+            "id": "lnk_gh",
+            "type": "github",
+            "label": "GitHub",
+            "url": "https://github.com/example-org/interview-assistant-demo",
+            "projectTitle": "小满模拟面试助手",
+            "itemId": "item_xiaoman"
+          }
+        ]
+      },
+      "changes": [
+        {
+          "section": "summary",
+          "before": "擅长需求分析与用户研究",
+          "after": "擅长用户增长、活动复盘与数据分析",
+          "reason": "对齐运营岗位"
+        }
+      ],
+      "note": "虚构脱敏优化版",
+      "createdAt": "2026-12-22T09:00:00.000Z",
+      "updatedAt": "2026-12-24T10:00:00.000Z",
+      "revision": 1,
+      "history": [],
+      "parentResumeId": null,
+      "sourceRevision": null
+    },
+    {
+      "id": "res_orphan",
+      "name": "旧岗位版（岗位已删）",
+      "kind": "tailored",
+      "jobId": "job_deleted",
+      "content": {
+        "basic": {
+          "name": "林知夏",
+          "title": "AI 产品经理",
+          "email": "lin.zhixia@example.com",
+          "phone": "13800000000",
+          "location": "杭州",
+          "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长需求分析与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+          "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+        },
+        "layout": {
+          "fontSize": 10,
+          "lineHeight": 1.35,
+          "marginMm": 10,
+          "spacing": 1
+        },
+        "customFields": [
+          {
+            "label": "政治面貌",
+            "value": "共青团员"
+          },
+          {
+            "label": "期望城市",
+            "value": "杭州"
+          }
+        ],
+        "skills": [
+          "需求分析",
+          "用户研究",
+          "Prompt 工程",
+          "数据分析",
+          "SQL"
+        ],
+        "skillLines": [
+          {
+            "label": "产品与协作",
+            "content": "需求分析、用户研究、Figma"
+          },
+          {
+            "label": "数据与 AI",
+            "content": "Prompt 工程、数据分析、SQL"
+          }
+        ],
+        "items": [
+          {
+            "id": "item_xinghe",
+            "type": "experience",
+            "title": "AI 产品经理",
+            "org": "星河示例科技有限公司",
+            "role": "AI 产品经理",
+            "start": "2022.07",
+            "end": "至今",
+            "bullets": [
+              "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师。",
+              "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%（旧岗位版）。",
+              "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_xiaoman",
+            "type": "project",
+            "title": "小满模拟面试助手",
+            "org": "个人项目",
+            "role": "项目负责人",
+            "start": "2023.09",
+            "end": "2023.12",
+            "bullets": [
+              "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+              "推动需求落地，报告生成成功率达到 96%。"
+            ],
+            "tags": []
+          },
+          {
+            "id": "item_edu",
+            "type": "education",
+            "title": "信息管理与信息系统",
+            "org": "江州大学",
+            "role": "本科",
+            "start": "2018.09",
+            "end": "2022.06",
+            "bullets": [
+              "主修数据库原理与统计学，GPA 3.7/4.0。"
+            ],
+            "tags": []
+          }
+        ],
+        "sectionOrder": [
+          "summary",
+          "experience",
+          "project",
+          "education",
+          "skills",
+          "sec_campus"
+        ],
+        "sectionTitles": {
+          "summary": "个人优势",
+          "experience": "工作经历",
+          "project": "项目经历",
+          "education": "教育经历",
+          "skills": "专业技能"
+        },
+        "customSections": [
+          {
+            "id": "sec_campus",
+            "title": "校园经历",
+            "kind": "lines",
+            "lines": [
+              "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+            ],
+            "items": []
+          }
+        ],
+        "links": [
+          {
+            "id": "lnk_gh",
+            "type": "github",
+            "label": "GitHub",
+            "url": "https://github.com/example-org/interview-assistant-demo",
+            "projectTitle": "小满模拟面试助手",
+            "itemId": "item_xiaoman"
+          }
+        ]
+      },
+      "changes": [],
+      "note": "虚构脱敏孤儿版本，用于旧数据回退",
+      "createdAt": "2026-12-10T09:00:00.000Z",
+      "updatedAt": "2026-12-10T09:00:00.000Z",
+      "revision": 1,
+      "history": [],
+      "parentResumeId": null,
+      "sourceRevision": null
+    }
+  ],
+  "jobs": [
+    {
+      "id": "job_ai_pm",
+      "company": "示例未来科技有限公司",
+      "title": "AI 产品经理",
+      "location": "杭州",
+      "salary": "20k-35k",
+      "source": "manual",
+      "status": "new",
+      "useTailoredResume": true,
+      "tailoredResumeId": "res_tailored_ai",
+      "jdText": "岗位职责：\n1. 负责 AI 产品需求分析与 PRD 撰写；\n2. 推动大模型能力落地并设计 Prompt 与评测指标；\n3. 结合数据分析与用户研究迭代产品。\n任职要求：\n1. 本科及以上学历，2 年以上产品经验；\n2. 熟悉 Prompt 工程、数据分析与用户研究；\n3. 有 AI 工具类产品经验优先。",
+      "parsed": {
+        "title": "AI 产品经理",
+        "company": "示例未来科技有限公司",
+        "location": "杭州",
+        "salary": "20k-35k",
+        "keywords": [
+          "AI 产品",
+          "Prompt",
+          "评测指标",
+          "数据分析",
+          "用户研究"
+        ],
+        "skills": [
+          "Prompt 工程",
+          "数据分析",
+          "用户研究"
+        ],
+        "responsibilities": [
+          "负责 AI 产品需求分析与 PRD 撰写",
+          "推动大模型能力落地并设计 Prompt 与评测指标",
+          "结合数据分析与用户研究迭代产品"
+        ],
+        "requirements": [
+          "本科及以上学历，2 年以上产品经验",
+          "熟悉 Prompt 工程、数据分析与用户研究",
+          "有 AI 工具类产品经验优先"
+        ]
+      },
+      "expectedRecommendation": {
+        "contentTypes": [
+          "document",
+          "experience",
+          "selection",
+          "section"
+        ],
+        "mustIncludeAny": [
+          "岗位匹配",
+          "经历重构",
+          "成果量化",
+          "技能对齐"
+        ],
+        "mustExclude": [
+          "前端技术栈强化",
+          "运营活动复盘"
+        ],
+        "actionCount": {
+          "min": 3,
+          "max": 4
+        }
+      }
+    },
+    {
+      "id": "job_ops",
+      "company": "示例北辰科技有限公司",
+      "title": "产品运营",
+      "location": "上海",
+      "salary": "12k-20k",
+      "source": "manual",
+      "status": "new",
+      "useTailoredResume": false,
+      "tailoredResumeId": "res_optimized_ops",
+      "jdText": "岗位职责：\n1. 负责用户增长活动策划与执行；\n2. 搭建留存与转化指标看板，输出复盘报告；\n3. 协同产品与设计优化活动落地流程。\n任职要求：\n1. 1 年以上运营或活动策划经验；\n2. 熟悉数据分析、用户分层与内容运营；\n3. 具备较强的执行与跨团队沟通能力。",
+      "parsed": {
+        "title": "产品运营",
+        "company": "示例北辰科技有限公司",
+        "location": "上海",
+        "salary": "12k-20k",
+        "keywords": [
+          "用户增长",
+          "活动策划",
+          "留存",
+          "转化",
+          "复盘"
+        ],
+        "skills": [
+          "数据分析",
+          "用户分层",
+          "内容运营"
+        ],
+        "responsibilities": [
+          "负责用户增长活动策划与执行",
+          "搭建留存与转化指标看板，输出复盘报告",
+          "协同产品与设计优化活动落地流程"
+        ],
+        "requirements": [
+          "1 年以上运营或活动策划经验",
+          "熟悉数据分析、用户分层与内容运营",
+          "具备较强的执行与跨团队沟通能力"
+        ]
+      },
+      "expectedRecommendation": {
+        "contentTypes": [
+          "document",
+          "experience",
+          "selection",
+          "section"
+        ],
+        "mustIncludeAny": [
+          "岗位匹配",
+          "活动运营",
+          "数据复盘",
+          "成果量化"
+        ],
+        "mustExclude": [
+          "前端技术栈强化",
+          "算法题准备"
+        ],
+        "actionCount": {
+          "min": 3,
+          "max": 4
+        }
+      }
+    },
+    {
+      "id": "job_fe",
+      "company": "示例云帆网络有限公司",
+      "title": "前端开发工程师",
+      "location": "深圳",
+      "salary": "18k-30k",
+      "source": "manual",
+      "status": "new",
+      "useTailoredResume": false,
+      "tailoredResumeId": null,
+      "jdText": "岗位职责：\n1. 负责 Web 前端页面与组件开发；\n2. 优化首屏性能与交互体验；\n3. 参与前端工程化与代码评审。\n任职要求：\n1. 熟悉 JavaScript、TypeScript、React；\n2. 理解浏览器渲染原理与性能优化；\n3. 具备良好的工程化与协作意识。",
+      "parsed": {
+        "title": "前端开发工程师",
+        "company": "示例云帆网络有限公司",
+        "location": "深圳",
+        "salary": "18k-30k",
+        "keywords": [
+          "JavaScript",
+          "TypeScript",
+          "React",
+          "性能优化",
+          "工程化"
+        ],
+        "skills": [
+          "JavaScript",
+          "TypeScript",
+          "React"
+        ],
+        "responsibilities": [
+          "负责 Web 前端页面与组件开发",
+          "优化首屏性能与交互体验",
+          "参与前端工程化与代码评审"
+        ],
+        "requirements": [
+          "熟悉 JavaScript、TypeScript、React",
+          "理解浏览器渲染原理与性能优化",
+          "具备良好的工程化与协作意识"
+        ]
+      },
+      "expectedRecommendation": {
+        "contentTypes": [
+          "document",
+          "experience",
+          "selection",
+          "section"
+        ],
+        "mustIncludeAny": [
+          "岗位匹配",
+          "技能对齐",
+          "项目重构",
+          "技术栈"
+        ],
+        "mustExclude": [
+          "运营活动复盘",
+          "课程教研"
+        ],
+        "actionCount": {
+          "min": 3,
+          "max": 4
+        }
+      }
+    },
+    {
+      "id": "job_data",
+      "company": "示例远山数据有限公司",
+      "title": "数据分析师",
+      "location": "杭州",
+      "salary": "15k-25k",
+      "source": "manual",
+      "status": "new",
+      "useTailoredResume": false,
+      "tailoredResumeId": null,
+      "jdText": "岗位职责：\n1. 负责业务指标体系与数据看板建设；\n2. 使用 SQL 完成数据提取、清洗与分析；\n3. 输出分析报告并推动业务改进。\n任职要求：\n1. 熟练使用 SQL 与 Excel；\n2. 具备统计学基础与用户研究意识；\n3. 有 A/B 测试或数据看板经验优先。",
+      "parsed": {
+        "title": "数据分析师",
+        "company": "示例远山数据有限公司",
+        "location": "杭州",
+        "salary": "15k-25k",
+        "keywords": [
+          "SQL",
+          "指标体系",
+          "数据看板",
+          "用户研究",
+          "A/B 测试"
+        ],
+        "skills": [
+          "SQL",
+          "Excel",
+          "统计学"
+        ],
+        "responsibilities": [
+          "负责业务指标体系与数据看板建设",
+          "使用 SQL 完成数据提取、清洗与分析",
+          "输出分析报告并推动业务改进"
+        ],
+        "requirements": [
+          "熟练使用 SQL 与 Excel",
+          "具备统计学基础与用户研究意识",
+          "有 A/B 测试或数据看板经验优先"
+        ]
+      },
+      "expectedRecommendation": {
+        "contentTypes": [
+          "document",
+          "experience",
+          "selection",
+          "section"
+        ],
+        "mustIncludeAny": [
+          "岗位匹配",
+          "数据指标",
+          "技能对齐",
+          "成果量化"
+        ],
+        "mustExclude": [
+          "前端技术栈强化",
+          "活动策划"
+        ],
+        "actionCount": {
+          "min": 3,
+          "max": 4
+        }
+      }
+    },
+    {
+      "id": "job_edu",
+      "company": "示例青禾教育科技有限公司",
+      "title": "课程产品经理",
+      "location": "北京",
+      "salary": "14k-22k",
+      "source": "manual",
+      "status": "new",
+      "useTailoredResume": false,
+      "tailoredResumeId": null,
+      "jdText": "岗位职责：\n1. 负责课程产品规划与教研内容设计；\n2. 结合用户反馈迭代课程体验；\n3. 协同讲师与设计完成课程上线。\n任职要求：\n1. 有教育产品或教研经验；\n2. 具备用户研究与需求分析能力；\n3. 关注学习效果与内容质量。",
+      "parsed": {
+        "title": "课程产品经理",
+        "company": "示例青禾教育科技有限公司",
+        "location": "北京",
+        "salary": "14k-22k",
+        "keywords": [
+          "课程产品",
+          "教研",
+          "用户反馈",
+          "用户研究",
+          "需求分析"
+        ],
+        "skills": [
+          "用户研究",
+          "需求分析"
+        ],
+        "responsibilities": [
+          "负责课程产品规划与教研内容设计",
+          "结合用户反馈迭代课程体验",
+          "协同讲师与设计完成课程上线"
+        ],
+        "requirements": [
+          "有教育产品或教研经验",
+          "具备用户研究与需求分析能力",
+          "关注学习效果与内容质量"
+        ]
+      },
+      "expectedRecommendation": {
+        "contentTypes": [
+          "document",
+          "experience",
+          "selection",
+          "section"
+        ],
+        "mustIncludeAny": [
+          "岗位匹配",
+          "教育经历",
+          "经历重构",
+          "用户研究"
+        ],
+        "mustExclude": [
+          "前端技术栈强化",
+          "A/B 测试"
+        ],
+        "actionCount": {
+          "min": 3,
+          "max": 4
+        }
+      }
+    },
+    {
+      "id": "job_unrelated",
+      "company": "示例星河文化有限公司",
+      "title": "行政助理",
+      "location": "成都",
+      "salary": "6k-9k",
+      "source": "manual",
+      "status": "new",
+      "useTailoredResume": false,
+      "tailoredResumeId": null,
+      "jdText": "岗位职责：\n1. 负责会议安排、文档整理与办公用品管理；\n2. 协助部门完成日常行政事务；\n3. 跟进访客接待与活动后勤。\n任职要求：\n1. 熟练使用 Office 办公软件；\n2. 做事细致、沟通耐心；\n3. 有行政或前台经验优先。",
+      "parsed": {
+        "title": "行政助理",
+        "company": "示例星河文化有限公司",
+        "location": "成都",
+        "salary": "6k-9k",
+        "keywords": [
+          "会议安排",
+          "文档整理",
+          "行政事务",
+          "Office"
+        ],
+        "skills": [
+          "Office"
+        ],
+        "responsibilities": [
+          "负责会议安排、文档整理与办公用品管理",
+          "协助部门完成日常行政事务",
+          "跟进访客接待与活动后勤"
+        ],
+        "requirements": [
+          "熟练使用 Office 办公软件",
+          "做事细致、沟通耐心",
+          "有行政或前台经验优先"
+        ]
+      },
+      "expectedRecommendation": {
+        "contentTypes": [
+          "document",
+          "experience",
+          "selection",
+          "section"
+        ],
+        "mustIncludeAny": [
+          "通用优化",
+          "保守润色",
+          "岗位匹配",
+          "事实核对"
+        ],
+        "mustExclude": [
+          "编造 AI 产品经历",
+          "把 JD 写成个人经历"
+        ],
+        "actionCount": {
+          "min": 3,
+          "max": 4
+        },
+        "note": "弱关联岗位应诚实提示匹配缺口，不把 JD 职责写成候选人经历。"
+      }
+    }
+  ],
+  "applications": [
+    {
+      "id": "app_ai_pm",
+      "jobId": "job_ai_pm",
+      "resumeId": "res_tailored_ai",
+      "stage": "resume_sent",
+      "resumeSnapshot": {
+        "resumeId": "res_tailored_ai",
+        "name": "示例未来科技 · AI 产品经理定制版",
+        "content": {
+          "basic": {
+            "name": "林知夏",
+            "title": "AI 产品经理",
+            "email": "lin.zhixia@example.com",
+            "phone": "13800000000",
+            "location": "杭州",
+            "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长 AI 产品需求分析、Prompt 评测与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+            "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+          },
+          "layout": {
+            "fontSize": 10,
+            "lineHeight": 1.35,
+            "marginMm": 10,
+            "spacing": 1
+          },
+          "customFields": [
+            {
+              "label": "政治面貌",
+              "value": "共青团员"
+            },
+            {
+              "label": "期望城市",
+              "value": "杭州"
+            }
+          ],
+          "skills": [
+            "需求分析",
+            "用户研究",
+            "Prompt 工程",
+            "数据分析",
+            "SQL"
+          ],
+          "skillLines": [
+            {
+              "label": "产品与协作",
+              "content": "需求分析、用户研究、Figma"
+            },
+            {
+              "label": "数据与 AI",
+              "content": "Prompt 工程、数据分析、SQL"
+            }
+          ],
+          "items": [
+            {
+              "id": "exp_xinghe",
+              "type": "experience",
+              "title": "AI 产品经理",
+              "org": "星河示例科技有限公司",
+              "role": "AI 产品经理",
+              "start": "2022.07",
+              "end": "至今",
+              "bullets": [
+                "[[h:智能错题本]]负责错题本需求调研，访谈 18 位用户与 6 位教师（定制版）。",
+                "推动需求落地，将人工录入耗时从 3 分钟降到 20 秒，使用率提升 42%。",
+                "[[bu:核心成果]]推动需求落地，覆盖 3 个校区并沉淀 12 条评测规则。"
+              ],
+              "tags": []
+            },
+            {
+              "id": "proj_xiaoman",
+              "type": "project",
+              "title": "小满模拟面试助手",
+              "org": "个人项目",
+              "role": "项目负责人",
+              "start": "2023.09",
+              "end": "2023.12",
+              "bullets": [
+                "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。",
+                "推动需求落地，报告生成成功率达到 96%。"
+              ],
+              "tags": []
+            },
+            {
+              "id": "edu_jiangzhou",
+              "type": "education",
+              "title": "信息管理与信息系统",
+              "org": "江州大学",
+              "role": "本科",
+              "start": "2018.09",
+              "end": "2022.06",
+              "bullets": [
+                "主修数据库原理与统计学，GPA 3.7/4.0。"
+              ],
+              "tags": []
+            }
+          ],
+          "sectionOrder": [
+            "summary",
+            "experience",
+            "project",
+            "education",
+            "skills",
+            "sec_campus"
+          ],
+          "sectionTitles": {
+            "summary": "个人优势",
+            "experience": "工作经历",
+            "project": "项目经历",
+            "education": "教育经历",
+            "skills": "专业技能"
+          },
+          "customSections": [
+            {
+              "id": "sec_campus",
+              "title": "校园经历",
+              "kind": "lines",
+              "lines": [
+                "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学。"
+              ],
+              "items": []
+            }
+          ]
+        },
+        "capturedAt": "2026-12-24T10:30:00.000Z"
+      },
+      "events": [
+        {
+          "id": "evt_1",
+          "type": "created",
+          "at": "2026-12-24T10:00:00.000Z"
+        },
+        {
+          "id": "evt_2",
+          "type": "stage",
+          "stage": "resume_sent",
+          "at": "2026-12-24T10:30:00.000Z"
+        }
+      ],
+      "interviews": [],
+      "createdAt": "2026-12-24T10:00:00.000Z",
+      "updatedAt": "2026-12-24T10:30:00.000Z"
+    },
+    {
+      "id": "app_ops",
+      "jobId": "job_ops",
+      "resumeId": "res_optimized_ops",
+      "stage": "contacted",
+      "resumeSnapshot": null,
+      "events": [
+        {
+          "id": "evt_3",
+          "type": "created",
+          "at": "2026-12-24T11:00:00.000Z"
+        }
+      ],
+      "interviews": [],
+      "createdAt": "2026-12-24T11:00:00.000Z",
+      "updatedAt": "2026-12-24T11:00:00.000Z"
+    }
+  ],
+  "interviews": [],
+  "reviews": [],
+  "greetingTemplates": []
+}

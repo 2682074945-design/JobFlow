@@ -2,6 +2,14 @@
 // 被 packages/ai/mock/index.mjs 合并导出。
 
 import { pickQuestionsFor } from '../../knowledge/question-bank.mjs';
+import {
+  P0_SCORING_PROMPT_VERSION,
+  isInvalidAnswer,
+  invalidEvaluation,
+  validateEvaluation,
+  skippedEvaluation,
+} from '../../interview/p0-score.mjs';
+import { buildLocalReportObject } from '../../interview/p0-report.mjs';
 
 const DIMENSION_KEYS = ['content', 'structure', 'evidence', 'depth', 'clarity'];
 const DIMENSION_LABELS = {
@@ -371,13 +379,206 @@ function buildFollowUp(m, questionText) {
 // ---------------------------------------------------------------------------
 // interview.evaluate
 // ---------------------------------------------------------------------------
+const P0_B_ANSWER =
+  '我负责过一个 AI 客服项目，做了很多优化，效果很好，用户反馈也不错，领导很认可。具体技术细节我记不太清了，反正体验提升挺明显的。';
+const P0_C_ANSWER =
+  '上份实习我负责 AI 客服知识库问答改版。原来每次全量检索 12 篇文档，Top1 命中率 58%；我先按高频问题分 5 类做意图识别，只召回 3 篇，并保留人工转接兜底；上线两周，Top1 命中率 58%→76%，人工转接率 31%→22%，日咨询约 2000 次；代价是长尾问题命中率降了约 3 个百分点，所以保留人工入口。';
+
+const P0_MOCK_META = {
+  source: 'mock',
+  model: null,
+  promptVersion: P0_SCORING_PROMPT_VERSION,
+  attempts: 1,
+  evaluatedAt: '',
+};
+
+function p0TriggerOf(answer) {
+  const m = String(answer || '').match(/【P0:(缺分|越界|非数字|超时|零分|离题)】/);
+  return m ? m[1] : null;
+}
+
+function isP0BAnswer(answer) {
+  const t = str(answer);
+  if (!t) return false;
+  if (t === P0_B_ANSWER) return true;
+  return /我负责过一个\s*AI\s*客服项目/.test(t) && /做了很多优化/.test(t) && !/58%|76%|31%|22%|2000/.test(t);
+}
+
+function isP0CAnswer(answer) {
+  const t = str(answer);
+  if (!t) return false;
+  if (t === P0_C_ANSWER) return true;
+  return /AI\s*客服知识库问答改版/.test(t) && /58%/.test(t) && /76%/.test(t);
+}
+
+function finalizeMockEvaluation(rawEv, answer, followUp) {
+  const validated = validateEvaluation(rawEv, { answer, meta: P0_MOCK_META, at: '' });
+  const evaluation = validated.evaluation;
+  if (evaluation && evaluation.meta) evaluation.meta.evaluatedAt = '';
+  const safeFollowUp = evaluation && evaluation.status === 'scored' ? followUp : null;
+  return { evaluation, followUp: safeFollowUp };
+}
+
 function handleInterviewEvaluate(payload = {}) {
   const job = payload.job || {};
   const question = payload.question && typeof payload.question === 'object' ? payload.question : { text: str(payload.question) };
   const questionText = str(question.text || question.question) || '当前问题';
   const answer = str(payload.answer);
+
+  if (payload.skipped === true) {
+    return { evaluation: skippedEvaluation({ meta: { source: 'mock', evaluatedAt: '' } }), followUp: null };
+  }
+
+  // D 触发词：确定性异常桩（由引擎严格校验拒收为 scoring_failed / invalid_answer）
+  const trigger = p0TriggerOf(answer);
+  if (trigger === '超时') {
+    const err = new Error('模拟 AI 调用超时');
+    err.name = 'AIError';
+    err.isAIError = true;
+    err.code = 'AI_TIMEOUT';
+    err.status = 504;
+    throw err;
+  }
+  const validDims = { content: 60, structure: 60, evidence: 60, depth: 60, clarity: 60 };
+  if (trigger === '缺分') {
+    return {
+      evaluation: {
+        dimensions: validDims,
+        feedback: '模拟缺分响应：缺少 score 字段。',
+        strengths: [],
+        improvements: [],
+        improvedAnswer: '',
+        quotedPhrase: '',
+      },
+      followUp: null,
+    };
+  }
+  if (trigger === '越界') {
+    return {
+      evaluation: {
+        score: 140,
+        dimensions: validDims,
+        feedback: '模拟越界响应：score=140。',
+        strengths: [],
+        improvements: [],
+        improvedAnswer: '',
+        quotedPhrase: '',
+      },
+      followUp: null,
+    };
+  }
+  if (trigger === '非数字') {
+    return {
+      evaluation: {
+        score: 'abc',
+        dimensions: validDims,
+        feedback: '模拟非数字响应：score="abc"。',
+        strengths: [],
+        improvements: [],
+        improvedAnswer: '',
+        quotedPhrase: '',
+      },
+      followUp: null,
+    };
+  }
+  if (trigger === '离题') {
+    return {
+      evaluation: {
+        validity: { source: 'model', invalid: true, reason: 'off_topic', label: '离题' },
+      },
+      followUp: null,
+    };
+  }
+
+  // 第一段：规则闸门（寒暄/空泛/拒答 → invalid_answer，不评分、不追问）
+  const gate = isInvalidAnswer(answer, { question });
+  if (gate.invalid) {
+    const ev = invalidEvaluation(gate.reason, {
+      answer,
+      question,
+      source: 'rule',
+      meta: { source: 'mock', evaluatedAt: '' },
+    });
+    if (ev.meta) ev.meta.evaluatedAt = '';
+    return { evaluation: ev, followUp: null };
+  }
+
+  if (trigger === '零分') {
+    return finalizeMockEvaluation(
+      {
+        score: 0,
+        dimensions: { content: 0, structure: 0, evidence: 0, depth: 0, clarity: 0 },
+        feedback: '显式 0 分：本题未提供可评分的内容，分数保持 0 分。',
+        strengths: [],
+        improvements: ['建议补充与题目相关的真实经历、行动和结果。'],
+        improvedAnswer: '建议先补充与题目相关的真实经历、行动和结果，再重新作答。',
+        quotedPhrase: '【P0:零分】',
+        evidence: [{ quote: '【P0:零分】' }],
+        coverage: [],
+      },
+      answer,
+      null
+    );
+  }
+
+  // B：空泛回答 → 低分 + 引用原话指出缺失证据 + 1 条针对性追问
+  if (isP0BAnswer(answer)) {
+    const followUp = '你提到「做了很多优化」，能具体说说你改了哪些环节，以及优化前后的指标变化吗？';
+    return finalizeMockEvaluation(
+      {
+        score: 42,
+        dimensions: { content: 48, structure: 40, evidence: 25, depth: 32, clarity: 55 },
+        feedback:
+          '你提到「做了很多优化」「效果很好」，但没有说明具体优化了哪些环节、优化前后的基线和指标，也缺少你个人的关键动作与可验证结果。',
+        strengths: ['能正面回应项目经历', '表达了结果导向的意愿'],
+        improvements: [
+          '补充具体动作：你具体改了哪些环节、如何取舍',
+          '补充基线与结果指标，例如【请补充：真实指标】',
+          '说明你个人的贡献与可验证证据',
+        ],
+        improvedAnswer:
+          '可以按“结论—背景—行动—结果—复盘”补充：你提到「做了很多优化」，请说清具体改了哪些环节、优化前后的基线和结果指标，以及你个人的关键动作和取舍（例如【请补充：真实指标】）。',
+        evidence: [{ quote: '做了很多优化' }],
+        quotedPhrase: '做了很多优化',
+        coverage: [
+          { requirement: '具体行动与优化环节', status: 'missing', quote: '' },
+          { requirement: '可量化结果与基线', status: 'missing', quote: '' },
+        ],
+      },
+      answer,
+      followUp
+    );
+  }
+
+  // C：有证据回答 → 高分 + 引用具体证据 + 不强制追问
+  if (isP0CAnswer(answer)) {
+    return finalizeMockEvaluation(
+      {
+        score: 82,
+        dimensions: { content: 85, structure: 80, evidence: 88, depth: 78, clarity: 76 },
+        feedback:
+          '回答引用了「Top1 命中率 58%→76%」「人工转接率 31%→22%」等具体证据，清楚交代了动作、基线、结果与代价；建议补充 76% 的样本口径与个人贡献边界。',
+        strengths: ['用基线与结果指标说明效果', '主动说明代价与人工兜底', '结构清晰、动作具体'],
+        improvements: ['补充统计口径与样本量', '明确个人负责的环节与团队分工'],
+        improvedAnswer:
+          '可保留你已有的数字：原来全量检索 12 篇文档、Top1 命中率 58%；你按 5 类意图识别只召回 3 篇，上线两周 Top1 命中率 58%→76%、人工转接率 31%→22%，日咨询约 2000 次；代价是长尾命中率下降约 3 个百分点，因此保留人工入口。建议再补充 76% 的统计口径与个人贡献边界。',
+        evidence: [{ quote: 'Top1 命中率 58%→76%' }, { quote: '人工转接率 31%→22%' }],
+        quotedPhrase: 'Top1 命中率 58%→76%',
+        coverage: [
+          { requirement: '发现用户问题', status: 'covered', quote: 'AI 客服知识库问答改版' },
+          { requirement: '判断是否用 AI / 方案动作', status: 'covered', quote: '按高频问题分 5 类做意图识别' },
+          { requirement: '指标验证效果', status: 'covered', quote: 'Top1 命中率 58%→76%' },
+          { requirement: '代价与护栏', status: 'covered', quote: '保留人工转接兜底' },
+        ],
+      },
+      answer,
+      null
+    );
+  }
+
+  // 其他有效回答：沿用旧 mock 启发式（55-90 确定性），但输出完整新结构
   const m = analyzeAnswer(answer, job, questionText);
-  const evaluation = {
+  const rawEv = {
     score: m.score,
     dimensions: m.dimensions,
     feedback: buildFeedback(m, questionText, job),
@@ -386,9 +587,11 @@ function handleInterviewEvaluate(payload = {}) {
     improvements: buildImprovements(m, m.skills),
     improvedAnswer: buildImprovedAnswer(m, m.skills),
     quotedPhrase: m.phrase,
+    evidence: [{ quote: m.phrase }],
+    coverage: [],
   };
   const followUp = buildFollowUp(m, questionText);
-  return { evaluation, followUp };
+  return finalizeMockEvaluation(rawEv, answer, followUp);
 }
 
 // ---------------------------------------------------------------------------
@@ -464,91 +667,20 @@ function parseQuestions(payload = {}) {
 }
 
 function handleInterviewReport(payload = {}) {
-  const info = jobInfo(payload.job);
-  const list = parseQuestions(payload);
-  const n = list.length;
-  if (!n) {
-    return {
-      report: {
-        overallScore: 0,
-        dimensions: Object.fromEntries(DIMENSION_KEYS.map((k) => [k, 0])),
-        summary: '本次面试没有已作答的题目，暂时无法生成评估报告。',
-        strengths: [],
-        weaknesses: [],
-        suggestions: ['先完成至少 1 道题的作答，再结束面试生成报告。'],
-        nextPractice: ['从自我介绍开始完成一道模拟题。'],
-      },
-    };
-  }
-  const scored = list.map((q) => {
-    const m = analyzeAnswer(str(q.answer), payload.job, str(q.text));
-    const ev = q.evaluation && typeof q.evaluation === 'object' ? q.evaluation : {};
-    const score = clamp(Math.round(Number.isFinite(Number(ev.score)) ? Number(ev.score) : m.score), 0, 100);
-    const dims = {};
-    for (const k of DIMENSION_KEYS) {
-      const d = ev.dimensions && typeof ev.dimensions === 'object' ? ev.dimensions[k] : undefined;
-      dims[k] = clamp(Math.round(Number.isFinite(Number(d)) ? Number(d) : m.dimensions[k]), 0, 100);
-    }
-    return { q, ev, m, score, dims, text: str(q.text) || '面试题' };
+  const list = arr(payload.questions).filter((q) => q && typeof q === 'object');
+  const answered = list.filter(
+    (q) => q.answeredAt || (str(q.answer) && q.evaluation && typeof q.evaluation === 'object')
+  );
+  const questions = (answered.length ? answered : list).map((q) => ({
+    ...q,
+    answeredAt: q.answeredAt || (str(q.answer) && q.evaluation ? 'mock-answered' : null),
+  }));
+  const report = buildLocalReportObject({
+    questions,
+    reverses: payload.reverses || payload.reverse || [],
+    at: '',
   });
-  const overallScore = Math.round(scored.reduce((s, x) => s + x.score, 0) / n);
-  const dimensions = {};
-  for (const k of DIMENSION_KEYS) {
-    dimensions[k] = Math.round(scored.reduce((s, x) => s + x.dims[k], 0) / n);
-  }
-  const desc = [...scored].sort((a, b) => b.score - a.score);
-  const asc = [...scored].sort((a, b) => a.score - b.score);
-  const topDim = DIMENSION_KEYS.slice().sort((a, b) => dimensions[b] - dimensions[a])[0];
-  const lowDim = DIMENSION_KEYS.slice().sort((a, b) => dimensions[a] - dimensions[b])[0];
-  const topQ = desc[0];
-  const lowQ = asc[0];
-
-  const summary = `本次模拟面试围绕${info.label}共完成 ${n} 道题的作答，综合得分 ${overallScore} 分。${DIMENSION_LABELS[topDim]}表现相对突出（${dimensions[topDim]} 分），${DIMENSION_LABELS[lowDim]}还有提升空间（${dimensions[lowDim]} 分）。${lowQ.score < 75 ? `建议优先复练得分较低的题目（如「${questionShort(lowQ.text)}」）。` : '整体表现稳定，可以继续通过复练提升表达与证据的完整度。'}`;
-
-  const strengths = [];
-  for (const x of desc.slice(0, 3)) {
-    const s = arr(x.ev.strengths).map(str).filter(Boolean)[0] || buildStrengths(x.m, x.m.skills)[0];
-    strengths.push(`「${questionShort(x.text, 20)}」：${truncate(s, 36)}`);
-  }
-  const weaknesses = [];
-  for (const x of asc.slice(0, 3)) {
-    const s = arr(x.ev.improvements).map(str).filter(Boolean)[0] || buildImprovements(x.m, x.m.skills)[0];
-    weaknesses.push(`「${questionShort(x.text, 20)}」（${x.score} 分）：${truncate(s, 36)}`);
-  }
-  const suggestions = [
-    '回答时先给结论，再用 STAR（背景-任务-行动-结果）展开，控制在 1.5-2 分钟。',
-    `重点补齐${DIMENSION_LABELS[lowDim]}：${lowDim === 'evidence' ? '为每个项目准备 1-2 个可量化的结果数据并说明口径。' : lowDim === 'structure' ? '用“总-分-总”或分点表达，避免想到哪说到哪。' : lowDim === 'depth' ? '多补充取舍原因、复盘反思和可迁移的方法论。' : lowDim === 'content' ? `更紧密地结合岗位 JD 中的${info.skills.slice(0, 2).join('、') || '核心要求'}作答。` : '减少口头禅和过长句子，突出每段的核心信息。'}`,
-    info.skills.length
-      ? `针对岗位技能「${info.skills.slice(0, 3).join('、')}」，各准备一个能体现个人贡献的真实案例。`
-      : '每个回答都明确说出“我”的关键动作和个人贡献，而非只讲团队。',
-    '复盘时把薄弱题重新写一遍要点提纲，再口头复述一次，形成稳定表达。',
-  ];
-  const nextPractice = [];
-  const seen = new Set();
-  for (const x of asc) {
-    if (nextPractice.length >= 4) break;
-    const t = truncate(x.text, 90);
-    if (!t || seen.has(t)) continue;
-    seen.add(t);
-    nextPractice.push(t);
-  }
-  if (nextPractice.length < 2) {
-    const extra = `请再完整复述一遍「${questionShort(lowQ.text)}」，用 STAR 结构并补充量化结果。`;
-    if (!seen.has(extra)) nextPractice.push(extra);
-  }
-  if (nextPractice.length < 2) nextPractice.push('准备一段 1 分钟自我介绍，突出与目标岗位最相关的两段经历。');
-
-  return {
-    report: {
-      overallScore,
-      dimensions,
-      summary,
-      strengths: [...new Set(strengths)].slice(0, 5),
-      weaknesses: [...new Set(weaknesses)].slice(0, 5),
-      suggestions: [...new Set(suggestions)].slice(0, 5),
-      nextPractice: nextPractice.slice(0, 4),
-    },
-  };
+  return { report };
 }
 
 // ---------------------------------------------------------------------------

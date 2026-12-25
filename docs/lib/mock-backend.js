@@ -1,7 +1,55 @@
 // JobFlow — 演示模式模拟后端（浏览器内运行，零网络请求）
 // 实现 SPEC 第 5 节全部端点；模拟 AI 结果为确定性中文生成。
 // 可单测：不在模块顶层访问 window / localStorage。
-import { normalizeLayout, normalizePhoto } from './resume-layout.js';
+import {
+  normalizeLayout,
+  normalizePhoto,
+  normalizeCustomFields,
+  normalizeCustomSections,
+  normalizeSkillLines,
+  normalizeSectionOrder,
+  normalizeSectionTitles,
+  autoFitLayoutForProfile,
+  hasResumeContent,
+  tightenLayoutOnce,
+  DEFAULT_SECTION_ORDER,
+  DEFAULT_SECTION_TITLES,
+} from './resume-layout.js';
+import { parseResumeLocal } from './resume-local-parser.js';
+import { contentHashWith } from './content-hash.js';
+import {
+  normalizeLinks,
+  validateLinks,
+  normalizeResumeRevision,
+  normalizeResumeHistory,
+  appendResumeHistory,
+  presentResumeMeta
+} from './resume-schema.js';
+import * as draftEngine from './resume-draft.js';
+import {
+  SKILLS,
+  SKILL_IDS,
+  SKILL_ERROR_CODES,
+  SkillError,
+  recommendSkills,
+  runSkillLocal,
+  normalizeContentForSkills,
+  normalizeScopeForSkills,
+} from './resume-skills.js';
+import {
+  DEFAULT_TEMPLATE_ID,
+  DEFAULT_GREETING_TEMPLATE,
+  TEMPLATE_LIMITS,
+  parseGreetingTemplate,
+  prepareTemplateForSave,
+  fromTextToTemplate,
+  normalizeTemplateSegments,
+  validateTemplateStructure,
+  fillGreetingTemplate,
+  validateFilledGreeting,
+  computePreviewHash,
+  cloneValue as cloneGreetingValue,
+} from './greeting-template.js';
 
 export const DEMO_STORAGE_KEY = 'jobflow-demo-v2';
 const DEMO_BACKUP_KEY = 'jobflow-demo-v2-backup';
@@ -101,10 +149,11 @@ function sameToken(a, b) {
   return x === y || x.includes(y) || y.includes(x);
 }
 
-function pushError(status, code, message) {
+function pushError(status, code, message, details) {
   const err = new Error(message);
   err.status = status;
   err.code = code;
+  if (details !== undefined) err.details = details;
   err.isMockApiError = true;
   return err;
 }
@@ -114,6 +163,7 @@ function pushError(status, code, message) {
 /* ================================================================== */
 const ITEM_TYPES = ['education', 'experience', 'project'];
 const STAGES = ['todo', 'contacted', 'resume_sent', 'interviewing', 'offer', 'rejected'];
+const JOB_STATUSES = ['new', 'greeted'];
 const STAGE_LABELS = {
   todo: '待投递',
   contacted: '已联系',
@@ -127,8 +177,14 @@ export function emptyProfile() {
   return {
     basic: { name: '', title: '', email: '', phone: '', location: '', summary: '', photo: '' },
     skills: [],
+    skillLines: [],
     items: [],
     layout: normalizeLayout(),
+    customFields: [],
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
+    sectionTitles: { ...DEFAULT_SECTION_TITLES },
+    customSections: [],
+    links: [],
   };
 }
 
@@ -148,38 +204,124 @@ export function normalizeProfile(input) {
   const rawItems = Array.isArray(p.items) ? p.items : [];
   const items = rawItems
     .filter((it) => it && typeof it === 'object')
-    .map((it) => ({
-      id: str(it.id) || createId('item'),
-      type: ITEM_TYPES.includes(it.type) ? it.type : 'experience',
-      title: str(it.title),
-      org: str(it.org),
-      role: str(it.role),
-      start: str(it.start),
-      end: str(it.end),
-      bullets: Array.isArray(it.bullets) ? it.bullets.map(str).filter((s) => s.trim()) : splitLines(it.bullets),
-      tags: Array.isArray(it.tags) ? it.tags.map(str).filter((s) => s.trim()) : splitList(it.tags),
-    }));
-  return { basic, skills, items, layout: normalizeLayout(p.layout) };
+    .map((it) => {
+      const dash = str(it.dateDash ?? it.dateSeparator).trim();
+      return {
+        id: str(it.id) || createId('item'),
+        type: ITEM_TYPES.includes(it.type) ? it.type : 'experience',
+        title: str(it.title),
+        org: str(it.org),
+        role: str(it.role),
+        start: str(it.start),
+        end: str(it.end),
+        ...(dash === '—' || dash === '–' || dash === '-' ? { dateDash: dash } : {}),
+        bullets: Array.isArray(it.bullets) ? it.bullets.map(str).filter((s) => s.trim()) : splitLines(it.bullets),
+        tags: Array.isArray(it.tags) ? it.tags.map(str).filter((s) => s.trim()) : splitList(it.tags),
+      };
+    });
+  const customFields = normalizeCustomFields(p.customFields ?? p.extraFields ?? b.customFields);
+  const customSections = normalizeCustomSections(p.customSections ?? p.extraSections);
+  const sectionOrder = normalizeSectionOrder(p.sectionOrder, customSections);
+  const sectionTitles = normalizeSectionTitles(p.sectionTitles, customSections);
+  const skillLines = normalizeSkillLines(p.skillLines ?? p.skillRows);
+  return { basic, skills, skillLines, items, layout: normalizeLayout(p.layout), customFields, sectionOrder, sectionTitles, customSections, links: normalizeLinks(p.links) };
+}
+
+function mergeGreetingProfile(sourceProfile, profile) {
+  const source = normalizeProfile(sourceProfile || {});
+  const base = normalizeProfile(profile || {});
+  const basic = { ...source.basic };
+  for (const field of ['name', 'phone', 'email', 'location', 'title']) {
+    if (str(base.basic[field]).trim()) basic[field] = base.basic[field];
+  }
+  if (!str(source.basic.summary).trim() && str(base.basic.summary).trim()) {
+    basic.summary = base.basic.summary;
+  }
+  return {
+    ...source,
+    basic,
+    items: source.items.length ? source.items : base.items,
+    skills: source.skills.length ? source.skills : base.skills,
+    skillLines: source.skillLines.length ? source.skillLines : base.skillLines,
+  };
+}
+
+function resumeJobId(value) {
+  if (value !== undefined && value !== null && typeof value !== 'string') {
+    throw pushError(400, 'VALIDATION_ERROR', 'jobId 必须为字符串或 null');
+  }
+  return value?.trim() || null;
 }
 
 function normalizeResume(input) {
   const r = input && typeof input === 'object' ? input : {};
   const now = nowIso();
+  const content = normalizeProfile(r.content);
+  const history = normalizeResumeHistory(r.history, {
+    normalizeContent: normalizeProfile,
+    hash: hashResumeContent,
+    makeId: () => createId('snap'),
+  });
   return {
     id: str(r.id) || createId('res'),
     name: str(r.name) || '未命名简历',
     kind: ['master', 'tailored', 'optimized'].includes(r.kind) ? r.kind : 'master',
     jobId: r.jobId || null,
-    content: normalizeProfile(r.content),
+    content,
     changes: Array.isArray(r.changes) ? r.changes.map((c) => ({
       section: str(c && c.section), before: str(c && c.before), after: str(c && c.after), reason: str(c && c.reason),
     })) : [],
     note: str(r.note),
+    revision: normalizeResumeRevision(r.revision),
+    contentHash: hashResumeContent(content),
+    history,
+    ...(r.parentResumeId !== undefined ? { parentResumeId: r.parentResumeId } : {}),
+    ...(r.sourceRevision !== undefined ? { sourceRevision: r.sourceRevision } : {}),
     createdAt: r.createdAt || now,
     updatedAt: r.updatedAt || r.createdAt || now,
   };
 }
 
+function hashResumeContent(content) {
+  return contentHashWith(content, normalizeProfile);
+}
+
+function presentResume(resume) {
+  return presentResumeMeta(resume, {
+    normalizeContent: normalizeProfile,
+    hash: hashResumeContent,
+    makeId: () => createId('snap'),
+  });
+}
+
+function parsedList(items, limit, max) {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    const value = item && typeof item === 'object' ? item.text ?? item.name ?? item.title : item;
+    if (typeof value !== 'string' && typeof value !== 'number') continue;
+    const text = String(value).replace(/\r\n?/g, '\n').trim().slice(0, max);
+    const key = text.toLowerCase();
+    if (!text || seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+function normalizeParsedInput(input) {
+  const p = input && typeof input === 'object' ? input : {};
+  return {
+    keywords: parsedList(p.keywords, 10, 60),
+    responsibilities: parsedList(p.responsibilities, 12, 400),
+    requirements: parsedList(p.requirements, 12, 400),
+    skills: parsedList(p.skills, 12, 60),
+  };
+}
+
+// 导入或重新打开演示数据时，保留已有的长列表。写入岗位时再套用服务端限制。
 function normalizeParsed(input) {
   const p = input && typeof input === 'object' ? input : {};
   return {
@@ -192,6 +334,20 @@ function normalizeParsed(input) {
 
 function emptyAnalysis() {
   return { score: 0, matched: [], gaps: [], suggestions: [], summary: '', updatedAt: null };
+}
+
+function hasTailoredResume(job, resumes) {
+  return Boolean(job.id.trim() && typeof job.tailoredResumeId === 'string' && job.tailoredResumeId.trim()
+    && resumes.find((resume) => resume.id === job.tailoredResumeId)?.jobId === job.id);
+}
+
+function validateTailoredDefault(value, available = false) {
+  if (value !== undefined && typeof value !== 'boolean') {
+    throw pushError(400, 'VALIDATION_ERROR', 'useTailoredResume 必须为布尔值');
+  }
+  if (value && !available) {
+    throw pushError(400, 'VALIDATION_ERROR', '请先为该岗位生成有效的定制简历');
+  }
 }
 
 function normalizeJob(input) {
@@ -218,10 +374,19 @@ function normalizeJob(input) {
       updatedAt: j.analysis.updatedAt || null,
     } : null,
     tailoredResumeId: j.tailoredResumeId || null,
+    useTailoredResume: j.useTailoredResume === true,
+    status: JOB_STATUSES.includes(j.status) ? j.status : 'new',
     greeting: {
       text: str(greeting.text),
       tips: Array.isArray(greeting.tips) ? greeting.tips.map(str) : [],
       updatedAt: greeting.updatedAt || '',
+      ...(greeting.templateId !== undefined ? { templateId: greeting.templateId } : {}),
+      ...(greeting.templateName !== undefined ? { templateName: str(greeting.templateName) } : {}),
+      ...(greeting.templateVersion !== undefined ? { templateVersion: Number(greeting.templateVersion) || 1 } : {}),
+      ...(greeting.source !== undefined ? { source: str(greeting.source) } : {}),
+      ...(greeting.offline !== undefined ? { offline: Boolean(greeting.offline) } : {}),
+      ...(greeting.previewHash !== undefined ? { previewHash: str(greeting.previewHash) } : {}),
+      ...(greeting.undo && typeof greeting.undo === 'object' ? { undo: clone(greeting.undo) } : {}),
     },
     notes: str(j.notes),
     createdAt: j.createdAt || now,
@@ -264,64 +429,89 @@ function normalizeApplication(input) {
 }
 
 function normalizeInterview(input) {
-  const it = input && typeof input === 'object' ? input : {};
+  const it = input && typeof input === "object" ? input : {};
   const now = nowIso();
-  const snap = it.resumeSnapshot && typeof it.resumeSnapshot === 'object' ? it.resumeSnapshot : null;
-  const questions = Array.isArray(it.questions) ? it.questions.map((q, i) => ({
-    id: str(q && q.id) || createId('q'),
-    index: Number.isFinite(Number(q && q.index)) ? Number(q.index) : i,
-    text: str(q && q.text),
-    kind: str(q && q.kind) || 'behavior',
-    answer: str(q && q.answer),
-    askedAt: (q && q.askedAt) || null,
-    answeredAt: (q && q.answeredAt) || null,
-    evaluation: q && q.evaluation && typeof q.evaluation === 'object' ? {
-      score: Number(q.evaluation.score) || 0,
-      dimensions: q.evaluation.dimensions && typeof q.evaluation.dimensions === 'object' ? q.evaluation.dimensions : {},
-      feedback: str(q.evaluation.feedback),
-      summary: str(q.evaluation.summary || q.evaluation.feedback),
-      strengths: Array.isArray(q.evaluation.strengths) ? q.evaluation.strengths.map(str) : [],
-      improvements: Array.isArray(q.evaluation.improvements) ? q.evaluation.improvements.map(str) : [],
-      improvedAnswer: str(q.evaluation.improvedAnswer),
-      quotedPhrase: str(q.evaluation.quotedPhrase),
-    } : null,
-    isFollowUp: Boolean(q && q.isFollowUp),
-    rootId: q && q.rootId ? str(q.rootId) : null,
-  })) : [];
+  const snap = it.resumeSnapshot && typeof it.resumeSnapshot === "object" ? it.resumeSnapshot : null;
+  const questions = Array.isArray(it.questions) ? it.questions.map((q, i) => {
+    const evRaw = q && q.evaluation && typeof q.evaluation === "object" ? q.evaluation : null;
+    let evaluation = null;
+    if (evRaw) {
+      evaluation = {
+        ...clone(evRaw),
+        score: evRaw.score === undefined ? null : evRaw.score,
+        dimensions: evRaw.dimensions && typeof evRaw.dimensions === "object" ? clone(evRaw.dimensions) : null,
+        feedback: str(evRaw.feedback),
+        summary: str(evRaw.summary || evRaw.feedback),
+        strengths: Array.isArray(evRaw.strengths) ? evRaw.strengths.map(str) : [],
+        improvements: Array.isArray(evRaw.improvements) ? evRaw.improvements.map(str) : [],
+        improvedAnswer: str(evRaw.improvedAnswer),
+        quotedPhrase: str(evRaw.quotedPhrase),
+      };
+      if (evRaw.status === undefined) delete evaluation.status;
+      for (const k of ["evidence", "quote", "coverage", "validity", "meta", "retryable"]) {
+        if (evRaw[k] !== undefined) evaluation[k] = clone(evRaw[k]);
+      }
+    }
+    const out = {
+      id: str(q && q.id) || createId("q"),
+      index: Number.isFinite(Number(q && q.index)) ? Number(q.index) : i,
+      text: str(q && q.text),
+      kind: str(q && q.kind) || "behavior",
+      answer: str(q && q.answer),
+      askedAt: (q && q.askedAt) || null,
+      answeredAt: (q && q.answeredAt) || null,
+      evaluation,
+      isFollowUp: Boolean(q && q.isFollowUp),
+      rootId: q && q.rootId ? str(q.rootId) : null,
+    };
+    for (const k of ["sourceJobId", "sourceJobTitle", "sourceCompany", "resumeVersion", "competency", "fingerprint", "source", "origin", "retryOfQuestionId", "attemptMode", "skipped", "skippedAt", "followUpDecision"]) {
+      if (q && q[k] !== undefined) out[k] = clone(q[k]);
+    }
+    return out;
+  }) : [];
   let planned = Array.isArray(it.planned) ? it.planned.map((p) => {
-    if (typeof p === 'string') return { text: p, kind: 'behavior' };
-    if (p && typeof p === 'object') return { text: str(p.text), kind: str(p.kind) || 'behavior' };
+    if (typeof p === "string") return { text: p, kind: "behavior" };
+    if (p && typeof p === "object") {
+      const o = { text: str(p.text), kind: str(p.kind) || "behavior" };
+      if (p.competency) o.competency = str(p.competency);
+      if (p.source) o.source = str(p.source);
+      return o;
+    }
     return null;
   }).filter((p) => p && p.text) : [];
   if (!planned.length && questions.length) {
     planned = questions.map((q) => ({ text: q.text, kind: q.kind }));
   }
   const result = {
-    id: str(it.id) || createId('itv'),
+    id: str(it.id) || createId("itv"),
     jobId: it.jobId || null,
     resumeId: it.resumeId || null,
     resumeSnapshot: snap ? {
       resumeId: snap.resumeId || null,
-      name: str(snap.name) || '',
+      name: str(snap.name) || "",
       content: normalizeProfile(snap.content),
       lockedAt: snap.lockedAt || now,
-    } : { resumeId: null, name: '个人经历库', content: emptyProfile(), lockedAt: now },
-    title: str(it.title) || '模拟面试',
-    style: ['gentle', 'standard', 'stress'].includes(it.style) ? it.style : 'standard',
-    round: str(it.round) || '综合',
+    } : { resumeId: null, name: "个人经历库", content: emptyProfile(), lockedAt: now },
+    title: str(it.title) || "模拟面试",
+    style: ["gentle", "standard", "stress"].includes(it.style) ? it.style : "standard",
+    round: str(it.round) || "综合",
     durationMin: Number(it.durationMin) || 15,
-    status: it.status === 'completed' ? 'completed' : 'in_progress',
+    status: it.status === "completed" ? "completed" : "in_progress",
     questions,
     planned,
     currentIndex: Number.isFinite(Number(it.currentIndex)) ? Number(it.currentIndex) : 0,
     startedAt: it.startedAt || now,
     endedAt: it.endedAt || null,
-    report: it.report && typeof it.report === 'object' ? clone(it.report) : null,
-    source: it.source === 'model' ? 'model' : 'mock',
+    report: it.report && typeof it.report === "object" ? clone(it.report) : null,
+    source: it.source === "model" ? "model" : "mock",
     createdAt: it.createdAt || it.startedAt || now,
     updatedAt: it.updatedAt || it.startedAt || now,
   };
-  if (it.retryOf) result.retryOf = str(it.retryOf);
+  if (it.mode !== undefined) result.mode = it.mode === "practice" ? "practice" : "real";
+  if (it.evaluationVersion !== undefined) result.evaluationVersion = Number(it.evaluationVersion) || 2;
+  for (const k of ["snapshotRef", "sourceApplicationId", "practice", "questionSetFingerprint", "fingerprintInput", "memory", "reverse", "attempts", "retryOf", "retryQuestion", "retryScopeKey", "attemptMode", "assisted", "hints", "exampleViewedAt", "example", "constraint", "attemptOf", "sourceReviewId", "sourceReviewItemIndex", "followUpCount"]) {
+    if (it[k] !== undefined) result[k] = clone(it[k]);
+  }
   return result;
 }
 
@@ -551,8 +741,87 @@ function sliceJobSection(lines, startRe, stopRe, limit) {
   return uniq(out.map((item) => item.slice(0, 180))).slice(0, limit);
 }
 
+
+/* English demo: lightweight English JD parser (only used when the English demo flag is on). */
+function parseJobFieldsEn(s) {
+  const lines = String(s || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const pickLabel = (re) => {
+    for (const line of lines) {
+      const m = line.match(re);
+      if (m && m[1] && m[1].trim()) return m[1].trim();
+    }
+    return '';
+  };
+  let title = pickLabel(/^(?:job\s*title|position|role|title)\s*[:：]\s*(.+)$/i);
+  if (!title) {
+    title = lines.find((l) => l.length <= 70 && /(manager|engineer|designer|analyst|developer|specialist|associate|intern|director|lead|scientist|architect|consultant|coordinator|assistant|operations|marketing|sales)/i.test(l) && !/^(?:job\s*title|position|role|title|company|location|salary|requirements?|responsibilities)\b/i.test(l)) || '';
+    title = title.replace(/^[-*•\d.\s]+/, '').trim();
+  }
+  let company = pickLabel(/^(?:company|employer|organization|organisation)\s*[:：]\s*(.+)$/i);
+  let location = pickLabel(/^(?:location|city|work\s*location|based\s*in)\s*[:：]?\s*(.+)$/i);
+  let salary = pickLabel(/^(?:salary|compensation|pay|salary\s*range)\s*[:：]\s*(.+)$/i);
+  if (!salary) {
+    const m = String(s || '').match(/\d+(?:\.\d+)?\s*[kK]\s*[-–—~]\s*\d+(?:\.\d+)?\s*[kK](?:\s*[·x*]\s*\d+\s*(?:months?|薪))?/);
+    if (m) salary = m[0].trim();
+  }
+  const respRe = /^(?:responsibilities|key\s*responsibilities|what\s+you(?:'|’)?ll\s+do|the\s+role|duties|about\s+the\s+role)\s*[:：]?$/i;
+  const reqRe = /^(?:requirements|qualifications|what\s+we(?:'|’)?re\s+looking\s+for|who\s+you\s+are|must\s*have|nice\s+to\s+have|preferred)\s*[:：]?$/i;
+  const anyHeading = /^(?:responsibilities|key\s*responsibilities|what\s+you(?:'|’)?ll\s+do|the\s+role|duties|about\s+the\s+role|requirements|qualifications|what\s+we(?:'|’)?re\s+looking\s+for|who\s+you\s+are|must\s*have|nice\s+to\s+have|preferred|benefits|about\s+us|how\s+to\s+apply)\s*[:：]?$/i;
+  const stripBullet = (l) => l.replace(/^(?:[-*•·●▪◦◆■□➢➤✓✔]+|\d+[.)、]|[a-zA-Z][.)])\s*/, '').trim();
+  const collect = (startRe) => {
+    const out = [];
+    let active = false;
+    for (const line of lines) {
+      if (startRe.test(line)) { active = true; continue; }
+      if (active && anyHeading.test(line)) break;
+      if (!active) continue;
+      const item = stripBullet(line);
+      if (!item || item.length < 2) continue;
+      out.push(item);
+    }
+    return out;
+  };
+  let responsibilities = collect(respRe);
+  let requirements = collect(reqRe);
+  const actionRe = /^(?:own|lead|drive|build|design|work|analy|develop|manage|collaborat|support|create|ship|plan|define|coordinate|research|write|test|maintain|improve|deliver|partner|run|track|monitor|launch|execute|conduct|review)\b/i;
+  const reqWordRe = /\b(?:years?|experience|degree|bachelor|master|familiar|proficien|knowledge|skills?|ability|communication|preferred|plus|strong|understanding|background)\b/i;
+  if (!responsibilities.length) {
+    responsibilities = lines.filter((l) => actionRe.test(stripBullet(l)) && !/[:：]$/.test(l)).map(stripBullet).slice(0, 6);
+  }
+  if (!requirements.length) {
+    requirements = lines.filter((l) => reqWordRe.test(l) && !anyHeading.test(l) && !/^(?:job\s*title|company|location|salary)\b/i.test(l)).map(stripBullet).slice(0, 8);
+  }
+  const enSkills = ['SQL', 'Python', 'Java', 'JavaScript', 'TypeScript', 'React', 'Vue', 'Node.js', 'Go', 'Excel', 'Tableau', 'Power BI', 'Figma', 'Axure', 'A/B Testing', 'Data Analysis', 'User Research', 'Prompt Engineering', 'Machine Learning', 'LLM', 'AIGC', 'NLP', 'Project Management', 'Product Design', 'Requirements Analysis', 'Stakeholder Management', 'Communication', 'English', 'Docker', 'Kubernetes', 'AWS', 'SaaS', 'B2B', 'B2C', 'Analytics', 'Roadmap', 'Metrics'];
+  const low = String(s || '').toLowerCase();
+  const skillsFound = [];
+  for (const term of enSkills) {
+    const t = term.toLowerCase();
+    if (t && low.includes(t) && !skillsFound.some((x) => x.toLowerCase() === t)) skillsFound.push(term);
+  }
+  const titleWords = title.split(/\s+/).filter((w) => w.length > 2 && !/^(?:senior|junior|lead|associate|staff|principal|manager|product|the|and|for)$/i.test(w));
+  let keywords = uniq([...skillsFound, ...titleWords]).slice(0, 10);
+  if (!keywords.length && title) keywords = [title];
+  if (!keywords.length) keywords = ['General skills'];
+  const finalSkills = skillsFound.length ? skillsFound.slice(0, 12) : uniq([...titleWords, title].filter(Boolean)).slice(0, 4);
+  if (!responsibilities.length) responsibilities = ['Own day-to-day work and project progress for the role'];
+  if (!requirements.length) requirements = ['Relevant experience and clear communication skills'];
+  return {
+    title: title || 'Untitled role',
+    company: company || 'Target company',
+    location: location || '',
+    salary: salary || '',
+    keywords,
+    responsibilities: uniq(responsibilities).slice(0, 6),
+    requirements: uniq(requirements).slice(0, 8),
+    skills: finalSkills,
+  };
+}
+
 function parseJobFields(text) {
   const s = str(text).trim();
+  if (typeof globalThis !== 'undefined' && globalThis.__JOBFLOW_EN__ === true && !/[\u4e00-\u9fff]/.test(s)) {
+    return parseJobFieldsEn(s);
+  }
   const lines = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const title = findTitle(s);
   const company = findCompany(s);
@@ -624,6 +893,9 @@ function parseJobFields(text) {
 function profileHaystack(profile) {
   const p = profile || emptyProfile();
   const parts = [p.basic.name, p.basic.title, p.basic.location, p.basic.summary, ...(p.skills || [])];
+  for (const field of p.customFields || []) {
+    parts.push(field && field.label, field && field.value);
+  }
   for (const it of p.items || []) {
     parts.push(it.type, it.title, it.org, it.role, ...(it.bullets || []), ...(it.tags || []));
   }
@@ -644,13 +916,78 @@ function jobKeywordsOf(job) {
 /* 模拟 AI：简历                                                        */
 /* ================================================================== */
 const SECTION_HEADERS = {
-  basic: ['基本信息', '个人信息', '基本情况'],
+  basic: ['个人情况', '基本信息', '个人信息', '个人资料', '个人基本情况', '基本情况', '个人基本信息'],
   education: ['教育背景', '教育经历', '教育'],
   experience: ['工作经历', '工作经验', '实习经历', '实习经验', '工作/实习经历', '职业经历'],
   project: ['项目经历', '项目经验', '项目'],
   skills: ['专业技能', '技能', '技能特长', '技术栈', '个人技能'],
-  summary: ['个人简介', '自我评价', '个人总结', '个人优势', '自我介绍', '求职意向'],
+  summary: ['个人简介', '自我评价', '个人总结', '个人优势', '自我介绍', '个人概述', '关于我', '求职意向'],
 };
+
+const HEADER_FIELD_ALIASES = {
+  name: ['姓名', '名字', 'name'],
+  title: ['求职意向', '意向岗位', '目标岗位', '应聘岗位', '应聘职位', '期望岗位', '期望职位', '求职岗位', '求职方向', '目标职位', '应聘方向', '求职目标', '目标职业'],
+  email: ['邮箱', '电子邮箱', '邮件', 'email', 'e-mail'],
+  phone: ['电话', '手机', '手机号', '联系电话', '移动电话', 'phone', 'tel'],
+  location: ['现居', '现居地', '居住地', '所在城市', '所在地', '所在地区', '城市', '地址', '当前城市'],
+  summary: ['个人简介', '自我评价', '个人优势', '个人总结', '自我介绍', '个人概述', '关于我', '个人评价', 'summary'],
+};
+
+function normalizeHeaderLabel(label) {
+  return String(label || '').replace(/\s+/g, '').replace(/[:：]/g, '').toLowerCase();
+}
+
+function mapHeaderField(label) {
+  const n = normalizeHeaderLabel(label);
+  for (const [field, aliases] of Object.entries(HEADER_FIELD_ALIASES)) {
+    if (aliases.some((alias) => alias.toLowerCase() === n)) return field;
+  }
+  return '';
+}
+
+function parseLabelValueLine(line) {
+  const cleaned = str(line).replace(/^[-*•·●▪◦◆■□➢➤✓✔]+\s*/, '').trim();
+  if (!cleaned || !/[：:]/.test(cleaned)) return [];
+  const re = /(?:^|[\s|｜;；·,，]+)([A-Za-z\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5/（）()_\-+.]{0,15})\s*[:：]/g;
+  const matches = [...cleaned.matchAll(re)];
+  if (!matches.length) return [];
+  const pairs = [];
+  for (let i = 0; i < matches.length; i += 1) {
+    const m = matches[i];
+    const label = String(m[1] || '').trim();
+    if (!label || /^https?$/i.test(label)) continue;
+    const start = (m.index || 0) + m[0].length;
+    const end = i + 1 < matches.length ? matches[i + 1].index : cleaned.length;
+    const value = cleaned.slice(start, end).trim().replace(/^[：:]\s*/, '').replace(/[；;|｜,，]+$/, '').trim();
+    if (label && value) pairs.push({ label, value });
+  }
+  return pairs;
+}
+
+function extractHeaderFields(lines) {
+  const basic = {};
+  const customFields = [];
+  const summaryLines = [];
+  for (const rawLine of lines) {
+    const line = str(rawLine).trim();
+    if (!line) continue;
+    const pairs = parseLabelValueLine(line);
+    if (!pairs.length) continue;
+    for (const pair of pairs) {
+      const field = mapHeaderField(pair.label);
+      if (field === 'summary') {
+        if (pair.value) summaryLines.push(pair.value);
+        continue;
+      }
+      if (field) {
+        if (!basic[field]) basic[field] = pair.value;
+        continue;
+      }
+      if (pair.label && pair.value) customFields.push({ label: pair.label, value: pair.value });
+    }
+  }
+  return { basic, customFields, summaryLines };
+}
 
 const DATE_RANGE_RE = /((?:19|20)\d{2}\s*[.\-/年]?\s*\d{0,2}\s*月?)\s*[-–—~至]+\s*((?:19|20)\d{2}\s*[.\-/年]?\s*\d{0,2}\s*月?|至今|现在|present|Present)/;
 
@@ -670,151 +1007,20 @@ function cleanBullet(line) {
   return str(line).replace(/^[-•·*–—●■◆▪]+\s*/, '').replace(/^\d+[.、)）]\s*/, '').trim();
 }
 
-function structureResumeText(text) {
-  const raw = str(text).replace(/\r\n?/g, '\n');
-  const lines = raw.split('\n').map((l) => l.trim());
-  const profile = emptyProfile();
-  const emailMatch = raw.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/);
-  if (emailMatch) profile.basic.email = emailMatch[0];
-  const phoneMatch = raw.match(/(?:\+?86[-\s]?)?1[3-9]\d[-\s]?\d{4}[-\s]?\d{4}/);
-  if (phoneMatch) profile.basic.phone = phoneMatch[0];
-  const city = CITY_LIST.find((c) => raw.includes(c));
-  if (city) profile.basic.location = city;
-  const titleLine = lines.find((l) => /(求职意向|求职方向|求职目标|目标岗位|意向岗位|期望职位|期望岗位|应聘岗位|应聘职位)\s*[:：]/.test(l));
-  if (titleLine) profile.basic.title = titleLine.replace(/^[^:：]*[:：]\s*/, '').trim();
-
-  const firstLine = lines.find(Boolean) || '';
-  if (firstLine && firstLine.length <= 16 && !/@/.test(firstLine) && !/\d{5,}/.test(firstLine) && !matchSectionHeader(firstLine) && !/(简历|求职)/.test(firstLine)) {
-    profile.basic.name = firstLine.replace(/^(姓名|Name)\s*[:：]\s*/i, '').trim();
-  }
-  if (!profile.basic.name) {
-    const nameMatch = raw.match(/姓\s*名\s*[:：]\s*([\u4e00-\u9fa5A-Za-z·]{2,12})/);
-    if (nameMatch) profile.basic.name = nameMatch[1];
-  }
-  if (!profile.basic.title) {
-    for (const l of lines.slice(0, 8)) {
-      if (l.length <= 20 && /(工程师|开发|设计师|运营|产品经理|分析师|实习生|经理|主管)/.test(l) && !/[:：]/.test(l) && l !== profile.basic.name) {
-        profile.basic.title = l.trim();
-        break;
-      }
-    }
-  }
-
-  // 按章节切分
-  const buckets = { education: [], experience: [], project: [], skills: [], summary: [], other: [] };
-  let current = 'other';
-  let sawSection = false;
-  for (const line of lines) {
-    if (!line) continue;
-    // 支持「个人简介：xxx」这类单行小节
-    const inlineSummary = line.match(/^(个人简介|自我评价|个人优势|个人总结|自我介绍|求职意向)\s*[:：]\s*(.+)$/);
-    if (inlineSummary) {
-      if (inlineSummary[1] !== '求职意向') {
-        buckets.summary.push(inlineSummary[2].trim());
-        sawSection = true;
-      }
-      continue;
-    }
-    const header = matchSectionHeader(line);
-    if (header) { current = header; sawSection = true; continue; }
-    buckets[current].push(line);
-  }
-
-  if (buckets.summary.length) profile.basic.summary = buckets.summary.map(cleanBullet).filter(Boolean).join(' ');
-  else if (!sawSection) {
-    // 无章节标记：取开头几行非姓名/非联系方式文本作为摘要
-    const rest = lines.filter((l) => l && l !== firstLine && !/@/.test(l) && !/1[3-9]\d/.test(l));
-    if (rest.length) profile.basic.summary = rest.slice(0, 2).join(' ').slice(0, 160);
-  }
-
-  // 技能
-  const skillTexts = buckets.skills.join(' ');
-  const explicitSkills = splitList(skillTexts.replace(/技能|熟练|掌握|熟悉|了解|精通/g, ' ').replace(/[:：]/g, ' '));
-  const dictSkills = findSkillsInText(raw);
-  profile.skills = uniq([...dictSkills, ...explicitSkills].map((s) => s.replace(/^[-•·*\s]+/, '').trim()).filter((s) => s.length >= 2 && s.length <= 20)).slice(0, 18);
-
-  const parseItemBlocks = (linesList, type) => {
-    const items = [];
-    let cur = null;
-    const flush = () => { if (cur && (cur.title || cur.org || cur.role || cur.bullets.length)) items.push(cur); cur = null; };
-    for (const rawLine of linesList) {
-      const dateM = rawLine.match(DATE_RANGE_RE);
-      const isHeaderLike = dateM || /^[-•·*]/.test(rawLine) === false && rawLine.length <= 42 && !/[。；;]/.test(rawLine) && /[|｜/@·]|大学|学院|学校|公司|科技|集团|工作室|实验室|项目/.test(rawLine);
-      if (isHeaderLike) {
-        if (cur && !cur.start && !cur.end && cur.bullets.length >= 1 && !dateM && /^[-•·*]/.test(rawLine)) {
-          cur.bullets.push(cleanBullet(rawLine));
-          continue;
-        }
-        flush();
-        let parts = rawLine
-          .replace(DATE_RANGE_RE, ' ')
-          .split(/[|｜/／,，;；]+|\s{2,}|\t/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (parts.length === 1) {
-          parts = parts[0].split(/\s+/).map((s) => s.trim()).filter(Boolean);
-        }
-        const start = dateM ? cleanDate(dateM[1]) : '';
-        const end = dateM ? cleanDate(dateM[2]) : '';
-        const item = { id: '', type, title: '', org: '', role: '', start, end, bullets: [], tags: [] };
-        if (type === 'education') {
-          const org = parts.find((s) => /(大学|学院|学校|中学)/.test(s)) || parts[0] || '';
-          const degree = parts.filter((s) => s !== org).join(' ');
-          item.org = org;
-          item.title = degree || '';
-          item.role = degree;
-        } else if (type === 'project') {
-          item.title = parts[0] || '';
-          item.role = parts[1] || '';
-          item.org = parts[2] || '';
-        } else {
-          item.org = parts[0] || '';
-          item.role = parts[1] || '';
-          item.title = parts[1] || parts[0] || '';
-        }
-        cur = item;
-      } else if (cur) {
-        cur.bullets.push(cleanBullet(rawLine));
-      } else {
-        cur = { id: '', type, title: cleanBullet(rawLine).slice(0, 24), org: '', role: '', start: '', end: '', bullets: [], tags: [] };
-      }
-    }
-    flush();
-    return items;
-  };
-
-  const items = [];
-  if (buckets.education.length) items.push(...parseItemBlocks(buckets.education, 'education'));
-  if (buckets.experience.length) items.push(...parseItemBlocks(buckets.experience, 'experience'));
-  if (buckets.project.length) items.push(...parseItemBlocks(buckets.project, 'project'));
-
-  // 未分章节但有时间线：从 other 中尝试按经历/项目解析
-  if (!items.length && buckets.other.length) {
-    const otherLines = buckets.other.filter((l) => l !== firstLine && !/@/.test(l) && !/1[3-9]\d{9}/.test(l));
-    const hasDates = otherLines.some((l) => DATE_RANGE_RE.test(l));
-    if (hasDates) {
-      const hasProj = otherLines.some((l) => /项目/.test(l));
-      items.push(...parseItemBlocks(otherLines, hasProj ? 'project' : 'experience'));
-    } else if (otherLines.length) {
-      const first = cleanBullet(otherLines[0]);
-      if (sawSection) {
-        const type = current === 'project' ? 'project' : current === 'education' ? 'education' : 'experience';
-        items.push({ id: '', type, title: truncate(first, 24), org: '', role: '', start: '', end: '', bullets: otherLines.map(cleanBullet).filter(Boolean), tags: [] });
-      }
-    }
-  }
-
-  // 教育条目若 bullets 为空但有其他章节且无经历条目，不强行补充
-  profile.items = items
-    .filter((it) => it.title || it.org || it.role || it.bullets.length)
-    .map((it, i) => ({ ...it, id: `item_${i + 1}`, bullets: it.bullets.map(cleanBullet).filter(Boolean) }));
-
-  return profile;
+function structureResumeText(text, layout, extractSkills) {
+  const parsed = parseResumeLocal({
+    text: str(text),
+    layout: layout && typeof layout === 'object' && Array.isArray(layout.lines) ? layout : undefined,
+    extractSkills: typeof extractSkills === 'function' ? extractSkills : findSkillsInText,
+  });
+  return normalizeProfile(parsed.profile);
 }
 
 function resumeStructure(payload) {
   const text = str(payload && payload.text).trim();
-  return { profile: structureResumeText(text) };
+  const layout = payload && payload.layout && typeof payload.layout === 'object' && Array.isArray(payload.layout.lines) ? payload.layout : undefined;
+  const parsed = parseResumeLocal({ text, layout, extractSkills: findSkillsInText });
+  return { profile: normalizeProfile(parsed.profile), warnings: parsed.warnings || [] };
 }
 
 function optimizeResume(payload) {
@@ -829,7 +1035,11 @@ function optimizeResume(payload) {
 
   // 1. 摘要
   const beforeSummary = p.basic.summary || '';
-  let afterSummary = beforeSummary.trim().replace(/\s+/g, ' ');
+  let afterSummary = beforeSummary
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/[ \t]+/g, ' '))
+    .filter(Boolean)
+    .join('\n');
   const highlight = (matchedExisting.length ? matchedExisting : p.skills).slice(0, 4);
   if (!afterSummary) {
     afterSummary = `${p.basic.name || '候选人'}，${p.basic.title || '求职者'}${p.basic.location ? `，现居${p.basic.location}` : ''}。`
@@ -927,7 +1137,7 @@ function optimizeResume(payload) {
     });
   }
 
-  const name = `${p.basic.name || '我的'}${aggressive ? ' · 策略优化版' : ' · 保守优化版'}简历`;
+  const name = `${p.basic.name || '我的'}简历 · ${aggressive ? '策略优化版' : '保守优化版'}`;
   return { name, content, changes };
 }
 
@@ -940,17 +1150,18 @@ function tailorResume(payload) {
   const changes = [];
 
   const matched = jobKeywords.filter((k) => textHas(p, k));
+  const gaps = jobKeywords.filter((k) => !textHas(p, k)).slice(0, 3);
   const beforeSummary = p.basic.summary || '';
-  let afterSummary;
-  if (beforeSummary) {
-    afterSummary = `${beforeSummary.replace(/[。.\s]+$/, '')}。应聘方向：${job.title || '目标岗位'}${job.company ? `（${job.company}）` : ''}`
-      + `，已有积累：${(matched.length ? matched : p.skills).slice(0, 4).join('、') || '见经历条目'}。`
-      + '[建议补充：针对该岗位补充一条直接相关的真实成果]';
-  } else {
-    afterSummary = `${p.basic.name || '候选人'}，${p.basic.title || '求职者'}，应聘 ${target}。`
-      + (matched.length ? `匹配技能：${matched.slice(0, 5).join('、')}。` : '')
-      + '[建议补充：用 1-2 句话说明与岗位相关的核心优势]';
+  const original = beforeSummary.replace(/^求职目标[:：][^。]*。?/, '').trim();
+  let afterSummary = `求职目标：${target}。`;
+  if (payload?.mode === 'aggressive' && job.title) {
+    const highlight = matched.slice(0, 5).join('、') || p.skills.slice(0, 4).join('、') || '既有项目与实习';
+    afterSummary += `围绕${job.title}岗位核心要求，重点突出${highlight}等方面的实战经验。`;
+  } else if (matched.length) {
+    afterSummary += `重点匹配技能：${matched.slice(0, 5).join('、')}。`;
   }
+  if (original) afterSummary += /[。.!?！？]$/.test(original) ? original : `${original}。`;
+  if (gaps.length) afterSummary += ` [建议补充：${gaps.join('、')}]`;
   content.basic.summary = afterSummary;
   changes.push({
     section: 'summary',
@@ -973,7 +1184,6 @@ function tailorResume(payload) {
     });
   }
 
-  const gaps = jobKeywords.filter((k) => !textHas(p, k)).slice(0, 4);
   if (gaps.length) {
     changes.push({
       section: 'suggestions',
@@ -1014,7 +1224,8 @@ function tailorResume(payload) {
     }
   }
 
-  return { name: `${target} · 定制简历`, content, changes };
+  const name = ['定制简历', job.title].filter(Boolean).join(' · ') + (job.company ? `（${job.company}）` : '');
+  return { name: name.slice(0, 100), content, changes };
 }
 
 /* ================================================================== */
@@ -1181,6 +1392,762 @@ function interviewStart(payload) {
   return { questions: questions.slice(0, count) };
 }
 
+/* ================================================================== */
+/* P0 两段式评分 + 可核对报告（demo 版，与服务端 p0-score/p0-report 规则一致） */
+/* 借鉴 Light-Interview (Apache-2.0) 缺分拒收/显式 0 保留、Interview Master (MIT) 证据定位 */
+/* ================================================================== */
+const DEMO_P0_PROMPT_VERSION = 'p0-score-1';
+const DEMO_P0_DIMS = ['content', 'structure', 'evidence', 'depth', 'clarity'];
+const DEMO_P0_DIM_LABELS = {
+  content: '内容相关性',
+  structure: '逻辑结构',
+  evidence: '数据与证据',
+  depth: '思考深度',
+  clarity: '表达清晰度',
+};
+const DEMO_P0_GREETINGS = new Set([
+  '你好', '您好', '嗨', 'hi', 'hello', '哈喽', '在吗', '嗯', '恩', '哦', '噢', '啊', '额', '呃',
+  '好', '好的', '行', '可以', '谢谢', '多谢', '辛苦了', '早上好', '下午好', '晚上好',
+  'ok', 'okay', '收到', '明白', '知道了', '哈', '呵呵', '在', '来了',
+]);
+const DEMO_P0_REFUSALS = [
+  '不知道', '不清楚', '不太清楚', '没做过', '没有做过', '没经验', '没有经验', '不会', '不太会',
+  '不了解', '不太了解', '没了解', '没准备', '没有准备', '没想过', '没想好', '没什么',
+  '随便', '都行', '没考虑过', '说不好', '没有相关经验', '没接触过', '答不上来',
+];
+const DEMO_P0_B_ANSWER =
+  '我负责过一个 AI 客服项目，做了很多优化，效果很好，用户反馈也不错，领导很认可。具体技术细节我记不太清了，反正体验提升挺明显的。';
+const DEMO_P0_C_ANSWER =
+  '上份实习我负责 AI 客服知识库问答改版。原来每次全量检索 12 篇文档，Top1 命中率 58%；我先按高频问题分 5 类做意图识别，只召回 3 篇，并保留人工转接兜底；上线两周，Top1 命中率 58%→76%，人工转接率 31%→22%，日咨询约 2000 次；代价是长尾问题命中率降了约 3 个百分点，所以保留人工入口。';
+
+function demoP0Normalize(text) {
+  return String(text == null ? '' : text)
+    .replace(/\r\n?/g, '')
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]/gu, '')
+    .replace(/[.,!?;:'"“”‘’、。，！？；：…—\-_~·`@#$%^&*()（）【】\[\]{}<>《》|\\/]/g, '')
+    .toLowerCase();
+}
+
+function demoP0IsInvalidAnswer(answer) {
+  const norm = demoP0Normalize(answer);
+  if (!norm) return { invalid: true, reason: 'empty' };
+  if (DEMO_P0_GREETINGS.has(norm)) return { invalid: true, reason: 'greeting' };
+  if (/^(.)\1+$/u.test(norm)) {
+    return { invalid: true, reason: DEMO_P0_GREETINGS.has(norm[0]) ? 'greeting' : 'empty' };
+  }
+  let residual = norm;
+  let hasRefusal = false;
+  for (const p of DEMO_P0_REFUSALS) {
+    if (residual.includes(p)) {
+      hasRefusal = true;
+      residual = residual.split(p).join('');
+    }
+  }
+  if (hasRefusal) {
+    const rest = residual.replace(/[我你呢啊吧了呀哦嗯的这那个就是都也还]/g, '');
+    if (rest.length <= 2) return { invalid: true, reason: 'refusal' };
+  }
+  if (norm.length <= 4) return { invalid: true, reason: 'empty' };
+  return { invalid: false, reason: null };
+}
+
+function demoP0EvidenceFor(answer, quote) {
+  const ans = typeof answer === 'string' ? answer : '';
+  if (!ans) return null;
+  const rawQuote = typeof quote === 'string' ? quote : '';
+  if (!rawQuote.trim()) return null;
+  const candidates = [rawQuote.trim()];
+  if (rawQuote !== rawQuote.trim()) candidates.push(rawQuote);
+  for (let q of candidates) {
+    if (!q) continue;
+    if (q.length > 60) q = q.slice(0, 60);
+    const start = ans.indexOf(q);
+    if (start >= 0) return { quote: q, start, end: start + q.length };
+  }
+  return null;
+}
+
+function demoP0ScanNumbers(text) {
+  const s = String(text == null ? '' : text);
+  const re = /\d+(?:\.\d+)?\s*[%％]?/g;
+  const out = [];
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const raw = m[0].replace(/\s+/g, '');
+    const start = m.index;
+    const end = start + m[0].length;
+    const prev = start > 0 ? s[start - 1] : '';
+    const next = end < s.length ? s[end] : '';
+    const prevIsDelim = start === 0 || /[\n。；;：:，,、\s（(]/.test(prev);
+    const nextIsDelim = /[.、)）]/.test(next);
+    if (prevIsDelim && nextIsDelim && !raw.includes('.') && !raw.includes('%')) continue;
+    out.push({ token: raw.replace('％', '%'), start, end });
+  }
+  return out;
+}
+
+function demoP0SanitizeImproved(improved, answer) {
+  const text = String(improved == null ? '' : improved);
+  if (!text) return '';
+  const ansTokens = new Set(demoP0ScanNumbers(answer).map((x) => x.token));
+  const matches = demoP0ScanNumbers(text);
+  let out = text;
+  for (let i = matches.length - 1; i >= 0; i -= 1) {
+    const m = matches[i];
+    if (!ansTokens.has(m.token)) out = `${out.slice(0, m.start)}【请补充：真实数据】${out.slice(m.end)}`;
+  }
+  return out;
+}
+
+function demoP0CoverageStatus(raw) {
+  if (typeof raw === 'boolean') return raw ? 'covered' : 'missing';
+  const s = String(raw == null ? '' : raw).trim().toLowerCase();
+  if (!s) return 'not_assessed';
+  if (/not.?assess|未考察|未评估|未测试/.test(s)) return 'not_assessed';
+  if (/partial|部分/.test(s)) return 'partial';
+  if (/miss|not.?cover|uncovered|未覆盖|缺失|缺少|未体现|无证据|缺/.test(s) || s === 'no' || s === 'false') return 'missing';
+  if (/cover|met|已覆盖|覆盖|满足|具备|有证据/.test(s) || s === 'yes' || s === 'true') return 'covered';
+  return 'not_assessed';
+}
+
+function demoP0ValidateCoverage(rawCoverage, answer) {
+  const list = Array.isArray(rawCoverage) ? rawCoverage : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    let requirement = '';
+    let rawStatus = '';
+    let rawQuote = '';
+    let note = '';
+    let rawEvidence = [];
+    if (typeof item === 'string') requirement = item;
+    else if (item && typeof item === 'object') {
+      requirement = item.requirement ?? item.name ?? item.text ?? '';
+      rawStatus = item.status ?? item.result ?? '';
+      rawQuote = typeof item.quote === 'string' ? item.quote : '';
+      note = str(item.note);
+      rawEvidence = Array.isArray(item.evidence) ? item.evidence : [];
+    }
+    requirement = str(requirement).slice(0, 120);
+    if (!requirement) continue;
+    const key = requirement.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const evidence = [];
+    const seenEv = new Set();
+    const pushEv = (rawQ) => {
+      const q = typeof rawQ === 'string' ? rawQ : rawQ && typeof rawQ === 'object' ? rawQ.quote ?? rawQ.text ?? '' : '';
+      const ev = demoP0EvidenceFor(answer, q);
+      if (!ev) return;
+      const k = `${ev.start}:${ev.end}:${ev.quote}`;
+      if (seenEv.has(k)) return;
+      seenEv.add(k);
+      evidence.push(ev);
+    };
+    if (rawQuote) pushEv(rawQuote);
+    for (const e of rawEvidence) pushEv(e);
+    const entry = { requirement, status: demoP0CoverageStatus(rawStatus) };
+    if (evidence.length) {
+      entry.quote = evidence[0].quote;
+      entry.evidence = evidence;
+    }
+    if (note) entry.note = truncate(note, 200);
+    out.push(entry);
+  }
+  return out.slice(0, 20);
+}
+
+function demoP0ValidityLabel(reason) {
+  const map = {
+    empty: '无实质内容',
+    greeting: '寒暄/语气词',
+    refusal: '拒答/不知道',
+    off_topic: '离题',
+    skipped: '已跳过',
+    valid: '有效作答',
+    not_assessed: '未评估',
+    scoring_failed: '评分失败（待评价）',
+  };
+  return map[reason] || '未有效作答';
+}
+
+function demoP0Meta() {
+  return {
+    source: 'demo',
+    model: null,
+    promptVersion: DEMO_P0_PROMPT_VERSION,
+    evaluatedAt: nowIso(),
+    attempts: 1,
+  };
+}
+
+function demoP0InvalidFeedback(reason) {
+  switch (reason) {
+    case 'greeting':
+      return '未有效作答：仅包含寒暄或语气词，没有可评估的回答内容，本题不计分。面试中可先给出思路或可迁移经验。';
+    case 'refusal':
+      return '未有效作答：回答为拒答或“不知道”，没有提供可评估内容，本题不计分。面试中可先给出思路或可迁移经验。';
+    case 'off_topic':
+      return '未有效作答：回答与题目无关或缺少实质内容，本题不计分。面试中可先给出思路或可迁移经验。';
+    case 'skipped':
+      return '已跳过本题，不计分。';
+    default:
+      return '未有效作答：回答缺少实质内容，本题不计分。面试中可先给出思路或可迁移经验。';
+  }
+}
+
+function demoP0InvalidEvaluation(reason, answer, source = 'rule') {
+  const r = str(reason) || 'empty';
+  const feedback = demoP0InvalidFeedback(r);
+  return {
+    status: 'invalid_answer',
+    score: null,
+    dimensions: null,
+    feedback,
+    summary: feedback,
+    strengths: [],
+    improvements: ['可以先给出解题思路、可迁移经验，或坦诚说明不熟悉的部分。'],
+    improvedAnswer: '',
+    quotedPhrase: '',
+    evidence: [],
+    quote: null,
+    coverage: [],
+    validity: { source: source || (r === 'skipped' ? 'skip' : 'rule'), invalid: true, reason: r, label: demoP0ValidityLabel(r) },
+    meta: demoP0Meta(),
+    retryable: false,
+  };
+}
+
+function demoP0SkippedEvaluation() {
+  return {
+    status: 'skipped',
+    score: null,
+    dimensions: null,
+    feedback: '已跳过本题，不计分。',
+    summary: '已跳过本题，不计分。',
+    strengths: [],
+    improvements: [],
+    improvedAnswer: '',
+    quotedPhrase: '',
+    evidence: [],
+    quote: null,
+    coverage: [],
+    validity: { source: 'skip', invalid: true, reason: 'skipped', label: '已跳过' },
+    meta: demoP0Meta(),
+    retryable: false,
+  };
+}
+
+function demoP0ScoringFailedEvaluation(errors, rawResponse) {
+  const errList = Array.isArray(errors) ? errors.map(String) : [];
+  let rawStr;
+  if (rawResponse !== undefined && rawResponse !== null) {
+    try {
+      rawStr = typeof rawResponse === 'string' ? rawResponse : JSON.stringify(rawResponse);
+    } catch {
+      rawStr = String(rawResponse);
+    }
+    rawStr = rawStr.slice(0, 4000);
+  }
+  const meta = demoP0Meta();
+  meta.errorCode = errList[0] || 'SCORING_FAILED';
+  meta.errors = errList;
+  if (rawStr !== undefined) meta.rawResponse = rawStr;
+  const feedback = '本题已作答，未评分（待评价），可重试评分。';
+  return {
+    status: 'scoring_failed',
+    score: null,
+    dimensions: null,
+    feedback,
+    summary: feedback,
+    strengths: [],
+    improvements: [],
+    improvedAnswer: '',
+    quotedPhrase: '',
+    evidence: [],
+    quote: null,
+    coverage: [],
+    validity: { source: 'model', invalid: false, reason: 'scoring_failed', label: '评分失败（待评价）' },
+    meta,
+    retryable: true,
+  };
+}
+
+function demoP0ValidateEvaluation(raw, answer) {
+  const ans = typeof answer === 'string' ? answer : '';
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    const errors = ['EVALUATION_FORMAT_ERROR'];
+    return { ok: false, status: 'scoring_failed', errors, evaluation: demoP0ScoringFailedEvaluation(errors, raw) };
+  }
+  const v = raw.validity && typeof raw.validity === 'object' ? raw.validity : {};
+  if (v.invalid === true || v.status === 'invalid_answer' || raw.validity === 'invalid_answer' || raw.status === 'invalid_answer') {
+    const reason = typeof v.reason === 'string' && v.reason ? v.reason : 'off_topic';
+    return { ok: true, status: 'invalid_answer', errors: [], evaluation: demoP0InvalidEvaluation(reason, ans, 'model') };
+  }
+  const errors = [];
+  const scoreRaw = raw.score;
+  if (!(typeof scoreRaw === 'number' && Number.isFinite(scoreRaw))) {
+    errors.push(scoreRaw === undefined || scoreRaw === null ? 'EVALUATION_FIELD_MISSING:score' : 'EVALUATION_FIELD_NOT_NUMBER:score');
+  } else if (scoreRaw < 0 || scoreRaw > 100) {
+    errors.push('EVALUATION_OUT_OF_RANGE:score');
+  }
+  const dimsRaw = raw.dimensions && typeof raw.dimensions === 'object' && !Array.isArray(raw.dimensions) ? raw.dimensions : null;
+  const dimensions = {};
+  for (const k of DEMO_P0_DIMS) {
+    const dv = dimsRaw ? dimsRaw[k] : undefined;
+    if (!(typeof dv === 'number' && Number.isFinite(dv))) {
+      errors.push(dv === undefined || dv === null ? `EVALUATION_FIELD_MISSING:dimensions.${k}` : `EVALUATION_FIELD_NOT_NUMBER:dimensions.${k}`);
+    } else if (dv < 0 || dv > 100) {
+      errors.push(`EVALUATION_OUT_OF_RANGE:dimensions.${k}`);
+    } else {
+      dimensions[k] = Math.round(dv);
+    }
+  }
+  if (errors.length) {
+    return { ok: false, status: 'scoring_failed', errors, evaluation: demoP0ScoringFailedEvaluation(errors, raw) };
+  }
+  const score = Math.round(scoreRaw);
+  let feedback = str(raw.feedback || raw.comment || raw.summary);
+  if (!feedback) feedback = `本题得分 ${score} 分，建议结合点评继续完善回答的结构与证据。`;
+  const summary = str(raw.summary) || feedback;
+  const toStringList = (value, fallback) => {
+    const list = Array.isArray(value)
+      ? value.map((x) => (typeof x === 'string' ? x.trim() : str(x && (x.text || x.content)))).filter(Boolean).slice(0, 5)
+      : [];
+    return list.length ? list : fallback;
+  };
+  const strengths = toStringList(raw.strengths || raw.advantages, [
+    score >= 75 ? '回答整体较为完整，能够正面回应问题' : '能够正面回应问题，表达态度积极',
+  ]);
+  const improvements = toStringList(raw.improvements || raw.suggestions || raw.gaps, [
+    '建议用 STAR 结构补充具体行动和可量化结果，并突出个人贡献。',
+  ]);
+  let improvedAnswer = str(raw.improvedAnswer || raw.betterAnswer || raw.improved_answer);
+  if (!improvedAnswer) {
+    improvedAnswer = '建议按 STAR 结构重新组织回答：先交代背景与目标，再分点说明你个人的关键行动与取舍，最后用可量化的结果和复盘收获收尾。';
+  }
+  improvedAnswer = demoP0SanitizeImproved(improvedAnswer, ans);
+  const evidence = [];
+  const seenEv = new Set();
+  const pushEv = (candidate) => {
+    const ev = demoP0EvidenceFor(ans, candidate);
+    if (!ev) return;
+    const key = `${ev.start}:${ev.end}:${ev.quote}`;
+    if (seenEv.has(key)) return;
+    seenEv.add(key);
+    evidence.push(ev);
+  };
+  if (Array.isArray(raw.evidence)) {
+    for (const e of raw.evidence) pushEv(typeof e === 'string' ? e : e && (e.quote ?? e.text));
+  }
+  for (const key of ['quotedPhrase', 'quote', 'quoted']) {
+    const q = raw[key];
+    if (typeof q === 'string') pushEv(q);
+    else if (q && typeof q === 'object' && typeof q.text === 'string') pushEv(q.text);
+  }
+  if (!evidence.length && ans.trim()) {
+    const trimmed = ans.trim();
+    pushEv(trimmed.slice(0, Math.min(28, trimmed.length)));
+  }
+  const evidenceList = evidence.slice(0, 8);
+  const quote = evidenceList.length
+    ? { text: evidenceList[0].quote, start: evidenceList[0].start, end: evidenceList[0].end }
+    : null;
+  return {
+    ok: true,
+    status: 'scored',
+    errors: [],
+    evaluation: {
+      status: 'scored',
+      score,
+      dimensions,
+      feedback,
+      summary,
+      strengths,
+      improvements,
+      improvedAnswer,
+      quotedPhrase: quote ? quote.text : '',
+      evidence: evidenceList,
+      quote,
+      coverage: demoP0ValidateCoverage(raw.coverage, ans),
+      validity: { source: 'model', invalid: false, reason: 'valid', label: '有效作答' },
+      meta: demoP0Meta(),
+      retryable: false,
+    },
+  };
+}
+
+function demoP0StatusOf(evaluation) {
+  if (!evaluation || typeof evaluation !== 'object') return null;
+  if (typeof evaluation.status === 'string' && ['scored', 'invalid_answer', 'not_assessed', 'skipped', 'scoring_failed'].includes(evaluation.status)) {
+    return evaluation.status;
+  }
+  if (evaluation.score !== null && evaluation.score !== undefined && evaluation.score !== '' && Number.isFinite(Number(evaluation.score))) {
+    return 'scored';
+  }
+  return 'not_assessed';
+}
+
+// ---- 演示后端：追问“无新信息”判定（与 packages/interview/p0-memory.mjs 的 extractNewInfo 同口径） ----
+const DEMO_GENERIC_PHRASES = [
+  '记不太清', '记不清', '不太清楚', '不太了解', '很多', '一些', '一下', '这个', '那个', '我们', '自己', '个人',
+  '负责', '优化', '效果', '很好', '不错', '用户', '反馈', '领导', '认可', '项目', '做过', '做了', '具体',
+  '技术', '细节', '反正', '体验', '提升', '明显', '客服', '产品', '工作', '事情', '内容', '方面', '然后',
+  '就是', '比较', '非常', '参与', '帮助', '完成', '进行', '通过', '以及', '同时', '但是', '因为', '所以',
+  '如果', '可以', '能够', '没有', '不是', '而是', '主要', '大概', '可能', '应该', '需要', '觉得', '认为',
+  '感觉', '其实', '只是', '还是', '已经', '现在', '之前', '以后', '当时', '最后', '首先', '其次', '总之',
+  '整体', '部分', '相关', '有关', '这些', '那些', '什么', '怎么', '为什么', '如何', '哪些', '多少', '是否',
+  '有没有', '一个', '关于', '对于', '以及', '或者', '并且', '不过', '虽然', '而且', '的话', '来说', '方面',
+];
+const DEMO_GENERIC_EN = new Set([
+  'ai', 'pm', 'the', 'and', 'to', 'of', 'in', 'for', 'with', 'is', 'a', 'an', 'it', 'on', 'at', 'by', 'as',
+  'be', 'or', 'from', 'this', 'that', 'we', 'i', 'my', 'me', 'our', 'was', 'were', 'are', 'do', 'did', 'so',
+]);
+const DEMO_STOP_CHARS = new Set(
+  '我你他她它的了是在过有也都就还和与及等很挺再先把被让给对从到向为以于而但或且之其这那哪谁几多大小上下中内外前后里时年月日天次个些点种样做去来说看想要会能可应该需得着吗呢吧啊呀嘛哦嗯按先'.split('')
+);
+
+function demoNormalizeForNovelty(text) {
+  return String(text == null ? '' : text)
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '');
+}
+
+function demoExtractNumbers(text) {
+  const matches = String(text == null ? '' : text).match(/\d+(?:\.\d+)?%?/g) || [];
+  return [...new Set(matches)];
+}
+
+function demoExtractTerms(text) {
+  const raw = String(text == null ? '' : text).toLowerCase();
+  const terms = [];
+  const push = (t) => {
+    const v = String(t || '').trim();
+    if (v.length >= 2 && !terms.includes(v)) terms.push(v);
+  };
+  for (const m of raw.match(/[a-z][a-z0-9+#._-]{1,}/g) || []) {
+    if (!DEMO_GENERIC_EN.has(m)) push(m);
+  }
+  let residual = raw.replace(/[a-z0-9+#._-]+/g, ' ');
+  for (const phrase of DEMO_GENERIC_PHRASES) residual = residual.split(phrase).join(' ');
+  residual = residual.replace(/[^\u4e00-\u9fa5]+/g, ' ');
+  for (const chunk of residual.split(/\s+/)) {
+    const c = chunk.trim();
+    if (c.length < 2) continue;
+    if (c.length === 2) {
+      if (![...c].every((ch) => DEMO_STOP_CHARS.has(ch))) push(c);
+      continue;
+    }
+    for (let i = 0; i < c.length - 1; i += 1) {
+      const bigram = c.slice(i, i + 2);
+      if ([...bigram].every((ch) => DEMO_STOP_CHARS.has(ch))) continue;
+      push(bigram);
+    }
+  }
+  return terms;
+}
+
+function demoExtractNewInfo(previousAnswer = '', answer = '') {
+  const prev = str(previousAnswer);
+  const cur = str(answer);
+  if (!cur) return { hasNewInfo: false, newTerms: [], newNumbers: [] };
+  const prevNorm = demoNormalizeForNovelty(prev);
+  const curNorm = demoNormalizeForNovelty(cur);
+  const prevLower = prev.toLowerCase();
+  if (!curNorm) return { hasNewInfo: false, newTerms: [], newNumbers: [] };
+  if (!prevNorm) return { hasNewInfo: true, newTerms: demoExtractTerms(cur).slice(0, 20), newNumbers: demoExtractNumbers(cur).slice(0, 20) };
+  if (curNorm === prevNorm || (prevNorm && prevNorm.includes(curNorm))) {
+    return { hasNewInfo: false, newTerms: [], newNumbers: [] };
+  }
+  const prevNumbers = new Set(demoExtractNumbers(prev));
+  const newNumbers = demoExtractNumbers(cur).filter((n) => !prevNumbers.has(n));
+  const newTerms = demoExtractTerms(cur).filter((t) => !prevLower.includes(t) && !prevNorm.includes(t));
+  return { hasNewInfo: newNumbers.length > 0 || newTerms.length > 0, newTerms: newTerms.slice(0, 20), newNumbers: newNumbers.slice(0, 20) };
+}
+
+function demoCompetencyForQuestion(q) {
+  const o = q && typeof q === 'object' ? q : {};
+  if (str(o.competency)) return str(o.competency).slice(0, 80);
+  const kind = str(o.kind);
+  if (kind === 'opening') return '自我表达';
+  if (kind === 'resume') return '经历复盘';
+  if (kind === 'job') return '岗位理解';
+  if (kind === 'behavior') return '行为面试';
+  if (kind === 'technical') return '专业技能';
+  if (kind === 'reverse') return '反问';
+  const text = str(o.text);
+  if (/自我介绍|介绍一下你/.test(text)) return '自我表达';
+  if (/项目经历|这段经历|简历/.test(text)) return '经历复盘';
+  if (/为什么应聘|岗位理解|匹配|职业规划/.test(text)) return '岗位理解';
+  if (/sql|算法|代码|指标|拆解|实验|prd|框架|原理|实现/i.test(text)) return '专业技能';
+  return '综合能力';
+}
+
+function demoP0Aggregate(questions) {
+  const list = Array.isArray(questions) ? questions.filter((q) => q && typeof q === 'object') : [];
+  const total = list.length;
+  const planned = list.filter((q) => !q.isFollowUp).length;
+  let answered = 0;
+  let scored = 0;
+  let invalid = 0;
+  let skipped = 0;
+  let pending = 0;
+  let notAssessed = 0;
+  let scoreSum = 0;
+  const dimSums = Object.fromEntries(DEMO_P0_DIMS.map((k) => [k, 0]));
+  for (const q of list) {
+    if (!q.answeredAt) continue;
+    answered += 1;
+    const ev = q.evaluation && typeof q.evaluation === 'object' ? q.evaluation : null;
+    const status = q.skipped ? 'skipped' : ev ? demoP0StatusOf(ev) : 'not_assessed';
+    if (status === 'scored') {
+      scored += 1;
+      const s = clamp(Math.round(Number(ev.score) || 0), 0, 100);
+      scoreSum += s;
+      for (const k of DEMO_P0_DIMS) {
+        const raw = ev.dimensions && typeof ev.dimensions === 'object' ? ev.dimensions[k] : undefined;
+        const n = raw === null || raw === undefined || raw === '' ? NaN : Number(raw);
+        dimSums[k] += Number.isFinite(n) ? clamp(Math.round(n), 0, 100) : s;
+      }
+    } else if (status === 'invalid_answer') invalid += 1;
+    else if (status === 'skipped') skipped += 1;
+    else if (status === 'scoring_failed') pending += 1;
+    else notAssessed += 1;
+  }
+  const valid = scored + pending + notAssessed;
+  const completion = {
+    total,
+    planned,
+    answered,
+    valid,
+    scored,
+    invalid,
+    skipped,
+    pending,
+    notAssessed,
+    completionRate: Math.round((answered / Math.max(1, total)) * 100),
+  };
+  let performance;
+  if (scored > 0) {
+    const dimensions = {};
+    for (const k of DEMO_P0_DIMS) dimensions[k] = Math.round(dimSums[k] / scored);
+    performance = {
+      scoredCount: scored,
+      overallScore: Math.round(scoreSum / scored),
+      dimensions,
+      excludedCount: answered - scored,
+      basis: 'scored_only',
+    };
+  } else {
+    performance = {
+      scoredCount: 0,
+      overallScore: null,
+      dimensions: null,
+      excludedCount: answered,
+      basis: 'scored_only',
+    };
+  }
+  return { completion, performance };
+}
+
+function demoP0AggregateCoverage(perQuestion, answersById) {
+  const map = new Map();
+  for (const pq of perQuestion) {
+    const answer = answersById.get(pq.questionId) || '';
+    for (const c of Array.isArray(pq.coverage) ? pq.coverage : []) {
+      const req = str(c && c.requirement);
+      if (!req) continue;
+      let entry = map.get(req);
+      if (!entry) {
+        entry = { requirement: req, statuses: [], evidenceRefs: [] };
+        map.set(req, entry);
+      }
+      entry.statuses.push((c && c.status) || 'not_assessed');
+      const rawEvs = [];
+      if (c && Array.isArray(c.evidence)) rawEvs.push(...c.evidence);
+      if (c && c.quote) rawEvs.push(c.quote);
+      for (const raw of rawEvs) {
+        const q = typeof raw === 'string' ? raw : raw && typeof raw === 'object' ? raw.quote ?? raw.text ?? '' : '';
+        const ev = demoP0EvidenceFor(answer, q);
+        if (!ev) continue;
+        if (!entry.evidenceRefs.some((r) => r.questionId === pq.questionId && r.quote === ev.quote && r.start === ev.start && r.end === ev.end)) {
+          entry.evidenceRefs.push({ questionId: pq.questionId, quote: ev.quote, start: ev.start, end: ev.end });
+        }
+      }
+    }
+  }
+  const out = [];
+  for (const entry of map.values()) {
+    const uniq = new Set(entry.statuses);
+    let status;
+    if (uniq.has('covered') && (uniq.has('missing') || uniq.has('partial'))) status = 'partial';
+    else if (uniq.has('covered')) status = 'covered';
+    else if (uniq.has('partial')) status = 'partial';
+    else if (uniq.has('missing')) status = 'missing';
+    else status = 'not_assessed';
+    out.push({ requirement: entry.requirement, status, evidenceRefs: entry.evidenceRefs });
+  }
+  return out;
+}
+
+function demoP0BuildReport({ questions = [], reverses = [], style = 'standard' } = {}) {
+  void style;
+  const list = Array.isArray(questions) ? questions.filter((q) => q && typeof q === 'object') : [];
+  const answered = list.filter((q) => q.answeredAt);
+  const agg = demoP0Aggregate(list);
+  const answersById = new Map();
+  const perQuestion = answered.map((q) => {
+    const ev = q.evaluation && typeof q.evaluation === 'object' ? q.evaluation : {};
+    const answer = str(q.answer);
+    if (q.id) answersById.set(q.id, answer);
+    const status = q.skipped ? 'skipped' : q.evaluation ? demoP0StatusOf(q.evaluation) : 'not_assessed';
+    const evidence = [];
+    const seenEv = new Set();
+    const pushEv = (candidate) => {
+      const evItem = demoP0EvidenceFor(answer, candidate);
+      if (!evItem) return;
+      const key = `${evItem.start}:${evItem.end}:${evItem.quote}`;
+      if (seenEv.has(key)) return;
+      seenEv.add(key);
+      evidence.push(evItem);
+    };
+    if (Array.isArray(ev.evidence)) {
+      for (const e of ev.evidence) pushEv(typeof e === 'string' ? e : e && (e.quote ?? e.text));
+    }
+    if (!evidence.length) {
+      for (const key of ['quotedPhrase', 'quote', 'quoted']) {
+        const qv = ev[key];
+        if (typeof qv === 'string') pushEv(qv);
+        else if (qv && typeof qv === 'object' && typeof qv.text === 'string') pushEv(qv.text);
+      }
+    }
+    const quote = evidence.length ? { text: evidence[0].quote, start: evidence[0].start, end: evidence[0].end } : null;
+    const scored = status === 'scored';
+    return {
+      questionId: q.id || null,
+      rootQuestionId: q.rootId || q.id || null,
+      index: Number.isInteger(q.index) ? q.index : 0,
+      questionText: str(q.text),
+      kind: q.kind || 'behavior',
+      competency: str(q.competency),
+      status,
+      score: scored ? clamp(Math.round(Number(ev.score) || 0), 0, 100) : null,
+      dimensions: scored && ev.dimensions && typeof ev.dimensions === 'object' ? ev.dimensions : null,
+      answerExcerpt: truncate(answer, 120),
+      evidence,
+      quote,
+      coverage: Array.isArray(ev.coverage) ? ev.coverage : [],
+      feedback: str(ev.feedback),
+      strengths: Array.isArray(ev.strengths) ? ev.strengths.map(str).filter(Boolean) : [],
+      improvements: Array.isArray(ev.improvements) ? ev.improvements.map(str).filter(Boolean) : [],
+      improvedAnswer: str(ev.improvedAnswer),
+      followUpDecision: q.followUpDecision || null,
+    };
+  });
+  const coverage = demoP0AggregateCoverage(perQuestion, answersById);
+  const reverseItems = Array.isArray(reverses) ? reverses : reverses && Array.isArray(reverses.items) ? reverses.items : [];
+  const reverseSummary = {
+    count: reverseItems.length,
+    intents: reverseItems.reduce((m, it) => {
+      const k = it && typeof it.intent === 'string' ? it.intent : 'other';
+      m[k] = (m[k] || 0) + 1;
+      return m;
+    }, {}),
+  };
+
+  const scoredList = [];
+  let invalid = 0;
+  let skipped = 0;
+  let pending = 0;
+  let notAssessed = 0;
+  for (const pq of perQuestion) {
+    if (pq.status === 'scored') {
+      scoredList.push({ text: pq.questionText || '面试题', score: pq.score, feedback: pq.feedback, strengths: pq.strengths, improvements: pq.improvements });
+    } else if (pq.status === 'invalid_answer') invalid += 1;
+    else if (pq.status === 'skipped') skipped += 1;
+    else if (pq.status === 'scoring_failed') pending += 1;
+    else notAssessed += 1;
+  }
+  const overall = agg.performance.overallScore;
+  let summary = '';
+  let strengths = [];
+  let weaknesses = [];
+  let suggestions = [];
+  let nextPractice = [];
+  if (!answered.length) {
+    summary = '本次面试没有已作答的题目，暂时无法生成评估报告。';
+    strengths = ['暂无已作答题目的表现记录'];
+    weaknesses = ['尚未完成任何题目的作答'];
+    suggestions = ['先完成至少 1 道题的作答，再结束面试生成报告。'];
+    nextPractice = ['从自我介绍开始完成一道模拟题。', '挑一段真实项目经历，用 STAR 结构完整讲一次。'];
+  } else if (!scoredList.length) {
+    const parts = [];
+    if (invalid) parts.push(`未有效作答 ${invalid} 题`);
+    if (skipped) parts.push(`跳过 ${skipped} 题`);
+    if (pending) parts.push(`待评价 ${pending} 题`);
+    if (notAssessed) parts.push(`未评估 ${notAssessed} 题`);
+    summary = `本次模拟面试共作答 ${answered.length} 题，其中${parts.join('、') || '暂无有效作答'}；暂无有效且已评分的题目，表现分留空。`;
+    strengths = pending ? ['已作答的题目已保存，可在重评后查看表现'] : ['已如实记录本场完成度与作答内容'];
+    weaknesses = invalid
+      ? ['部分题目未有效作答，不计入表现均分']
+      : pending
+        ? [`有 ${pending} 题待评价，可重评后再查看表现`]
+        : ['本场暂无有效且已评分的题目'];
+    suggestions = [invalid ? '先给出解题思路、相关经验或坦诚说明不熟悉的部分，避免只回复寒暄或“不知道”。' : '完成至少 1 道有效作答后再结束面试，可获得表现分与五维反馈。'];
+    if (pending) suggestions.push('对待评价题目点击重评，或检查模型返回后再生成报告。');
+    nextPractice = answered.map((q) => truncate(str(q.text), 90)).filter(Boolean).slice(0, 4);
+    while (nextPractice.length < 2) {
+      nextPractice.push(nextPractice.length ? '挑一段真实项目经历，用 STAR 结构完整讲一次。' : '准备一段 1 分钟自我介绍，突出与目标岗位最相关的两段经历。');
+    }
+  } else {
+    const desc = [...scoredList].sort((a, b) => b.score - a.score);
+    const asc = [...scoredList].sort((a, b) => a.score - b.score);
+    const dims = agg.performance.dimensions;
+    const sortedDims = DEMO_P0_DIMS.slice().sort((a, b) => dims[b] - dims[a]);
+    const topDim = sortedDims[0];
+    const lowDim = sortedDims[sortedDims.length - 1];
+    const excluded = answered.length - scoredList.length;
+    summary = `本次模拟面试共作答 ${answered.length} 题，其中有效且已评分 ${scoredList.length} 题${excluded > 0 ? `（另有 ${excluded} 题不计入表现分）` : ''}，综合得分 ${overall} 分。${DEMO_P0_DIM_LABELS[topDim]}表现相对突出（${dims[topDim]} 分），${DEMO_P0_DIM_LABELS[lowDim]}还有提升空间（${dims[lowDim]} 分）。${asc[0].score < 75 ? `建议优先复练「${truncate(asc[0].text, 40)}」。` : '整体表现稳定，可以继续通过复练打磨细节。'}`;
+    strengths = desc
+      .slice(0, 2)
+      .map((x) => `「${truncate(x.text, 40)}」：${truncate(str(x.feedback || (Array.isArray(x.strengths) ? x.strengths.join('；') : '')), 70)}`)
+      .filter((x) => x.length > 3);
+    if (!strengths.length) strengths = ['能够完成面试作答，态度积极'];
+    weaknesses = asc
+      .slice(0, 2)
+      .map((x) => `「${truncate(x.text, 40)}」（${x.score} 分）：${truncate(str((Array.isArray(x.improvements) && x.improvements[0]) || x.feedback), 70)}`)
+      .filter((x) => x.length > 3);
+    if (!weaknesses.length) weaknesses = ['部分题目的证据与结构还可以更完整'];
+    suggestions = [
+      '用 STAR 结构组织回答：先给结论，再讲背景、你的行动和量化结果，控制在 1.5-2 分钟。',
+      '为每个项目准备 1-2 个可量化的结果数据（规模、比例、耗时），并说明统计口径。',
+      `重点提升${DEMO_P0_DIM_LABELS[lowDim]}：对应低分题重新写出要点提纲并口头复述。`,
+      '回答中明确区分团队成果与个人贡献，突出“我”的关键动作与取舍。',
+    ];
+    nextPractice = asc.map((x) => truncate(x.text, 90)).filter(Boolean).slice(0, 4);
+    if (nextPractice.length < 2) nextPractice.push('准备一段 1 分钟自我介绍，突出与目标岗位最相关的两段经历。');
+  }
+
+  return {
+    version: 'p0-2',
+    legacy: false,
+    overallScore: overall,
+    dimensions: agg.performance.dimensions,
+    summary,
+    strengths,
+    weaknesses,
+    suggestions,
+    nextPractice,
+    completion: agg.completion,
+    performance: agg.performance,
+    coverage,
+    perQuestion,
+    reverseSummary,
+    generatedAt: nowIso(),
+  };
+}
+
 function evalDimensions(score, flags) {
   const { hasNumber, structCount, hasExample, len } = flags;
   return {
@@ -1208,7 +2175,7 @@ function pickQuote(answer) {
   const sentences = text.split(/[。！？!?\n；;]/).map((s) => s.trim()).filter((s) => s.length >= 4);
   const withNum = sentences.find((s) => /\d/.test(s));
   const chosen = withNum || sentences[0] || text;
-  return truncate(chosen, 28);
+  return chosen.slice(0, 28);
 }
 
 function hashText(s) {
@@ -1221,7 +2188,118 @@ function hashText(s) {
 }
 
 function buildEvaluation(questionText, answer, style) {
-  const q = answerStats(answer);
+  void questionText;
+  const text = str(answer);
+  const triggerMatch = text.match(/【P0:(缺分|越界|非数字|超时|零分|离题)】/);
+  const trigger = triggerMatch ? triggerMatch[1] : null;
+  const validDims = { content: 60, structure: 60, evidence: 60, depth: 60, clarity: 60 };
+  if (trigger === '超时') {
+    return { evaluation: demoP0ScoringFailedEvaluation(['AI_TIMEOUT'], '{"error":"AI_TIMEOUT"}'), followUp: null };
+  }
+  if (trigger === '缺分') {
+    return {
+      evaluation: demoP0ValidateEvaluation({ dimensions: validDims, feedback: '模拟缺分响应：缺少 score 字段。' }, text).evaluation,
+      followUp: null,
+    };
+  }
+  if (trigger === '越界') {
+    return {
+      evaluation: demoP0ValidateEvaluation({ score: 140, dimensions: validDims, feedback: '模拟越界响应：score=140。' }, text).evaluation,
+      followUp: null,
+    };
+  }
+  if (trigger === '非数字') {
+    return {
+      evaluation: demoP0ValidateEvaluation({ score: 'abc', dimensions: validDims, feedback: '模拟非数字响应：score="abc"。' }, text).evaluation,
+      followUp: null,
+    };
+  }
+  if (trigger === '离题') {
+    return {
+      evaluation: demoP0ValidateEvaluation({ validity: { source: 'model', invalid: true, reason: 'off_topic', label: '离题' } }, text).evaluation,
+      followUp: null,
+    };
+  }
+  // 第一段：规则闸门（寒暄/空泛/拒答 → invalid_answer，不评分、不追问）
+  const gate = demoP0IsInvalidAnswer(text);
+  if (gate.invalid) {
+    return { evaluation: demoP0InvalidEvaluation(gate.reason, text, 'rule'), followUp: null };
+  }
+  if (trigger === '零分') {
+    const res = demoP0ValidateEvaluation(
+      {
+        score: 0,
+        dimensions: { content: 0, structure: 0, evidence: 0, depth: 0, clarity: 0 },
+        feedback: '显式 0 分：本题未提供可评分的内容，分数保持 0 分。',
+        strengths: [],
+        improvements: ['建议补充与题目相关的真实经历、行动和结果。'],
+        improvedAnswer: '建议先补充与题目相关的真实经历、行动和结果，再重新作答。',
+        quotedPhrase: '【P0:零分】',
+        evidence: [{ quote: '【P0:零分】' }],
+        coverage: [],
+      },
+      text
+    );
+    return { evaluation: res.evaluation, followUp: null };
+  }
+  // B：空泛回答 → 低分 + 引用原话指出缺失证据 + 1 条针对性追问
+  if (
+    text === DEMO_P0_B_ANSWER ||
+    (/我负责过一个\s*AI\s*客服项目/.test(text) && /做了很多优化/.test(text) && !/58%|76%|31%|22%|2000/.test(text))
+  ) {
+    const res = demoP0ValidateEvaluation(
+      {
+        score: 42,
+        dimensions: { content: 48, structure: 40, evidence: 25, depth: 32, clarity: 55 },
+        feedback:
+          '你提到「做了很多优化」「效果很好」，但没有说明具体优化了哪些环节、优化前后的基线和指标，也缺少你个人的关键动作与可验证结果。',
+        strengths: ['能正面回应项目经历', '表达了结果导向的意愿'],
+        improvements: [
+          '补充具体动作：你具体改了哪些环节、如何取舍',
+          '补充基线与结果指标，例如【请补充：真实指标】',
+          '说明你个人的贡献与可验证证据',
+        ],
+        improvedAnswer:
+          '可以按“结论—背景—行动—结果—复盘”补充：你提到「做了很多优化」，请说清具体改了哪些环节、优化前后的基线和结果指标，以及你个人的关键动作和取舍（例如【请补充：真实指标】）。',
+        evidence: [{ quote: '做了很多优化' }],
+        quotedPhrase: '做了很多优化',
+        coverage: [
+          { requirement: '具体行动与优化环节', status: 'missing', quote: '' },
+          { requirement: '可量化结果与基线', status: 'missing', quote: '' },
+        ],
+      },
+      text
+    );
+    return { evaluation: res.evaluation, followUp: '你提到「做了很多优化」，能具体说说你改了哪些环节，以及优化前后的指标变化吗？' };
+  }
+  // C：有证据回答 → 高分 + 引用具体证据 + 不强制追问
+  if (text === DEMO_P0_C_ANSWER || (/AI\s*客服知识库问答改版/.test(text) && /58%/.test(text) && /76%/.test(text))) {
+    const res = demoP0ValidateEvaluation(
+      {
+        score: 82,
+        dimensions: { content: 85, structure: 80, evidence: 88, depth: 78, clarity: 76 },
+        feedback:
+          '回答引用了「Top1 命中率 58%→76%」「人工转接率 31%→22%」等具体证据，清楚交代了动作、基线、结果与代价；建议补充 76% 的样本口径与个人贡献边界。',
+        strengths: ['用基线与结果指标说明效果', '主动说明代价与人工兜底', '结构清晰、动作具体'],
+        improvements: ['补充统计口径与样本量', '明确个人负责的环节与团队分工'],
+        improvedAnswer:
+          '可保留你已有的数字：原来全量检索 12 篇文档、Top1 命中率 58%；你按 5 类意图识别只召回 3 篇，上线两周 Top1 命中率 58%→76%、人工转接率 31%→22%，日咨询约 2000 次；代价是长尾命中率下降约 3 个百分点，因此保留人工入口。建议再补充 76% 的统计口径与个人贡献边界。',
+        evidence: [{ quote: 'Top1 命中率 58%→76%' }, { quote: '人工转接率 31%→22%' }],
+        quotedPhrase: 'Top1 命中率 58%→76%',
+        coverage: [
+          { requirement: '发现用户问题', status: 'covered', quote: 'AI 客服知识库问答改版' },
+          { requirement: '判断是否用 AI / 方案动作', status: 'covered', quote: '按高频问题分 5 类做意图识别' },
+          { requirement: '指标验证效果', status: 'covered', quote: 'Top1 命中率 58%→76%' },
+          { requirement: '代价与护栏', status: 'covered', quote: '保留人工转接兜底' },
+        ],
+      },
+      text
+    );
+    return { evaluation: res.evaluation, followUp: null };
+  }
+
+  // 其他有效回答：沿用旧启发式（60-90 确定性），输出完整新结构
+  const q = answerStats(text);
   let base = 60;
   if (q.len >= 30) base += 4;
   if (q.len >= 60) base += 5;
@@ -1270,8 +2348,8 @@ function buildEvaluation(questionText, answer, style) {
     followUp = '听起来比较顺利。过程中有没有遇到反对意见或失败？你当时具体是怎么处理的？';
   }
 
-  return {
-    evaluation: {
+  const res = demoP0ValidateEvaluation(
+    {
       score,
       dimensions,
       feedback,
@@ -1280,9 +2358,12 @@ function buildEvaluation(questionText, answer, style) {
       improvements: uniq(improvements).slice(0, 3),
       improvedAnswer,
       quotedPhrase,
+      evidence: [{ quote: quotedPhrase }],
+      coverage: [],
     },
-    followUp,
-  };
+    text
+  );
+  return { evaluation: res.evaluation, followUp };
 }
 
 function interviewEvaluate(payload) {
@@ -1364,96 +2445,12 @@ const DIMENSION_LABELS = {
 
 function interviewReport(payload) {
   const questions = Array.isArray(payload && payload.questions) ? payload.questions : [];
-  const style = (payload && payload.style) || 'standard';
   const answered = questions.filter((q) => q && q.evaluation && (q.answeredAt || q.answer));
-  const dims = ['content', 'structure', 'evidence', 'depth', 'clarity'];
-  const avgDims = {};
-  for (const d of dims) {
-    const vals = answered.map((q) => Number(q.evaluation.dimensions && q.evaluation.dimensions[d]) || 0).filter((v) => v > 0);
-    avgDims[d] = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
-  }
-  const scores = answered.map((q) => Number(q.evaluation.score) || 0);
-  const overallScore = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
-
-  const sortedDims = dims.slice().sort((a, b) => (avgDims[b] || 0) - (avgDims[a] || 0));
-  const strongest = sortedDims.slice(0, 2).filter((d) => avgDims[d] > 0);
-  const weakest = sortedDims.slice().reverse().filter((d) => avgDims[d] > 0).slice(0, 2);
-
-  const styles = { gentle: '温和', standard: '标准', stress: '压力' };
-  const summary = answered.length
-    ? `本次${styles[style] || '标准'}风格的模拟面试共完成 ${answered.length} 道题，综合得分 ${overallScore} 分。${strongest.length ? `${DIMENSION_LABELS[strongest[0]]}表现相对突出（${avgDims[strongest[0]]} 分）` : ''}${weakest.length ? `，${DIMENSION_LABELS[weakest[0]]}还有提升空间（${avgDims[weakest[0]]} 分）` : ''}。`
-    : '本次模拟面试尚未作答，无法生成有效评分。';
-
-  const strengths = [];
-  for (const d of strongest) {
-    if (avgDims[d] >= 72) strengths.push(`${DIMENSION_LABELS[d]}较好（均分 ${avgDims[d]}），继续保持`);
-  }
-  const allStrengths = answered.flatMap((q) => (q.evaluation.strengths || []));
-  const strengthCount = {};
-  for (const s of allStrengths) strengthCount[s] = (strengthCount[s] || 0) + 1;
-  for (const [s, c] of Object.entries(strengthCount).sort((a, b) => b[1] - a[1])) {
-    if (strengths.length >= 4) break;
-    if (!strengths.includes(s)) strengths.push(s);
-  }
-  if (!strengths.length) strengths.push('完成了作答，敢于开口表达就是进步的开始');
-
-  const weaknesses = [];
-  for (const d of weakest) {
-    if (avgDims[d] > 0 && avgDims[d] < 78) weaknesses.push(`${DIMENSION_LABELS[d]}偏弱（均分 ${avgDims[d]}），需要专项练习`);
-  }
-  const allImprovements = answered.flatMap((q) => (q.evaluation.improvements || []));
-  for (const imp of uniq(allImprovements).slice(0, 2)) {
-    if (weaknesses.length >= 4) break;
-    weaknesses.push(imp);
-  }
-  if (!weaknesses.length) weaknesses.push('暂未发现明显短板，可尝试压力风格或更长时长的面试继续挑战');
-
-  const suggestions = [];
-  if (weakest.length) {
-    const w = weakest[0];
-    const dimTip = {
-      content: '回答前先列 2-3 个要点，确保覆盖问题的每个部分',
-      structure: '统一使用「背景—行动—结果」结构，先给结论再展开',
-      evidence: '每个核心观点都配一个数字或可验证的结果',
-      depth: '多追问自己一层「为什么这样做、还有没有别的方案」',
-      clarity: '控制单句长度，用「第一、第二、第三」让表达更清晰',
-    }[w];
-    if (dimTip) suggestions.push(dimTip);
-  }
-  const lowest = answered.slice().sort((a, b) => (a.evaluation.score || 0) - (b.evaluation.score || 0))[0];
-  if (lowest) suggestions.push(`重点重练得分最低的题目：「${truncate(lowest.text, 40)}」（${lowest.evaluation.score} 分）`);
-  suggestions.push('把每题的回答压缩到 60-120 字，确保既有细节又不啰嗦');
-  suggestions.push('录音回听自己的回答，检查口头禅与语速');
-
-  const nextPractice = [];
-  if (lowest) {
-    nextPractice.push(`请重新回答：${lowest.text}`);
-    if (lowest.evaluation.quotedPhrase) {
-      nextPractice.push(`针对你在「${truncate(lowest.evaluation.quotedPhrase, 18)}」中的回答，补充一个带数字的完整案例`);
-    }
-  } else {
-    nextPractice.push('请先完成一次包含 2 道题以上的模拟面试');
-  }
-  if (weakest.length) {
-    nextPractice.push(`围绕「${DIMENSION_LABELS[weakest[0]]}」做 1 次专项练习：用 STAR 结构写出 2 个真实案例`);
-  }
-
-  return {
-    report: {
-      overallScore,
-      dimensions: avgDims,
-      summary,
-      strengths: uniq(strengths).slice(0, 4),
-      weaknesses: uniq(weaknesses).slice(0, 4),
-      suggestions: uniq(suggestions).slice(0, 4),
-      nextPractice: uniq(nextPractice).slice(0, 3),
-    },
-  };
+  const list = answered.length ? answered : questions;
+  const report = demoP0BuildReport({ questions: list, reverses: (payload && (payload.reverses || payload.reverse)) || [], style: (payload && payload.style) || "standard" });
+  return { report };
 }
 
-/* ================================================================== */
-/* 模拟 AI：复盘                                                        */
-/* ================================================================== */
 function detectTopic(text) {
   const s = str(text);
   if (/项目|上线|落地|重构|开发|实现|系统|架构/.test(s)) return '项目经历';
@@ -1827,7 +2824,19 @@ function buildSeedData() {
     { kind: 'job', text: '结合云杉科技「高级前端开发工程师」的要求，你认为自己在 React、TypeScript、性能优化方面最匹配的地方是什么？能用一个具体例子说明吗？', answer: '我最匹配的是 React 工程化和性能优化。比如在数据看板重构中，我使用 TypeScript 重构了核心数据模型，并推动团队接入 Webpack 分包和按需加载，让首屏加载时间下降了 56%，同时整理了通用图表组件供其他同学复用。' },
   ];
   const seedInterviewQ = seedInterviewQuestions.map((q, i) => {
-    const ev = buildEvaluation(q.text, q.answer, 'standard');
+    const ev = buildEvaluation(q.text, q.answer, "standard");
+    const e = ev.evaluation || {};
+    // 演示种子保留旧版评分格式（无 status/evidence/version），用于展示“旧版评分”兼容
+    const legacyEvaluation = {
+      score: e.score,
+      dimensions: e.dimensions,
+      feedback: str(e.feedback),
+      summary: str(e.summary || e.feedback),
+      strengths: Array.isArray(e.strengths) ? e.strengths : [],
+      improvements: Array.isArray(e.improvements) ? e.improvements : [],
+      improvedAnswer: str(e.improvedAnswer),
+      quotedPhrase: str(e.quotedPhrase),
+    };
     return {
       id: `q_seed_${i + 1}`,
       index: i,
@@ -1836,12 +2845,21 @@ function buildSeedData() {
       answer: q.answer,
       askedAt: iso(-1, -30 + i * 5),
       answeredAt: iso(-1, -28 + i * 5),
-      evaluation: ev.evaluation,
+      evaluation: legacyEvaluation,
       isFollowUp: false,
       rootId: `q_seed_${i + 1}`,
     };
   });
-  const seedReport = interviewReport({ questions: seedInterviewQ, style: 'standard' }).report;
+  const seedNewReport = demoP0BuildReport({ questions: seedInterviewQ, style: "standard" });
+  const seedReport = {
+    overallScore: seedNewReport.overallScore,
+    dimensions: seedNewReport.dimensions,
+    summary: seedNewReport.summary,
+    strengths: seedNewReport.strengths,
+    weaknesses: seedNewReport.weaknesses,
+    suggestions: seedNewReport.suggestions,
+    nextPractice: seedNewReport.nextPractice,
+  };
   const interview1 = {
     id: 'itv_seed_done',
     jobId: 'job_seed_1',
@@ -1927,7 +2945,7 @@ function hasSections(obj) {
   return ['profile', 'resumes', 'jobs', 'applications', 'interviews', 'reviews'].some((k) => k in obj);
 }
 
-export function createMockBackend({ fetchDemoData, storage } = {}) {
+export function createMockBackend({ fetchDemoData, storage, extensions } = {}) {
   const store = storage || defaultStorage();
   let data = null;
   let settings = defaultSettings();
@@ -1950,11 +2968,15 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       applications: (Array.isArray(src.applications) ? src.applications : []).map(normalizeApplication),
       interviews: (Array.isArray(src.interviews) ? src.interviews : []).map(normalizeInterview),
       reviews: (Array.isArray(src.reviews) ? src.reviews : []).map(normalizeReview),
+      greetingTemplates: Array.isArray(src.greetingTemplates) ? src.greetingTemplates.map(clone) : [],
     };
   }
 
   function persist() {
     if (!data) return;
+    for (const job of data.jobs) {
+      if (job.useTailoredResume && !hasTailoredResume(job, data.resumes)) job.useTailoredResume = false;
+    }
     try {
       store.setItem(DEMO_STORAGE_KEY, JSON.stringify({ ...data, settings }));
     } catch (err) {
@@ -2097,11 +3119,673 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     return app;
   }
 
+  /* -------------------------- 内置 W2/W3 扩展路由 -------------------------- */
+  function isPlainObj(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  function cleanText(v, max = 400) {
+    if (v === null || v === undefined) return '';
+    if (typeof v !== 'string' && typeof v !== 'number') return '';
+    return String(v).replace(/\r\n?/g, '\n').trim().slice(0, max);
+  }
+
+  function computeDefaultTemplateId(list) {
+    const found = (Array.isArray(list) ? list : []).find((t) => t && t.id !== DEFAULT_TEMPLATE_ID && t.isDefault === true);
+    return found ? found.id : DEFAULT_TEMPLATE_ID;
+  }
+
+  function presentTemplate(tpl, defaultId) {
+    const base = cloneGreetingValue(tpl);
+    return {
+      ...base,
+      builtin: base.builtin === true,
+      isDefault: base.id === defaultId,
+      version: Number.isFinite(Number(base.version)) && Number(base.version) >= 1 ? Math.floor(Number(base.version)) : 1,
+      sampleValues: [],
+    };
+  }
+
+  function presentBuiltinTemplate(defaultId) {
+    return presentTemplate({ ...cloneGreetingValue(DEFAULT_GREETING_TEMPLATE), builtin: true }, defaultId);
+  }
+
+  function throwTemplateResultError(result) {
+    const err = result && result.error ? result.error : { code: 'INVALID_REQUEST', message: '请求处理失败' };
+    throw pushError(err.status || 400, err.code || 'INVALID_REQUEST', err.message || '请求处理失败');
+  }
+
+  function validateGreetingReqTypes(body, formal) {
+    if ('overrides' in body && body.overrides !== null && body.overrides !== undefined && !isPlainObj(body.overrides)) {
+      throw pushError(400, 'INVALID_REQUEST', 'overrides 必须为对象');
+    }
+    for (const key of ['manualText', 'temporaryText', 'confirmedText', 'rawText', 'templateId', 'resumeId', 'expectedUpdatedAt', 'previewHash']) {
+      if (key in body && body[key] !== null && body[key] !== undefined && typeof body[key] !== 'string') {
+        throw pushError(400, 'INVALID_REQUEST', `${key} 必须为字符串`);
+      }
+    }
+    for (const key of ['useAI', 'useProfile', 'omitLocationTitle']) {
+      if (key in body && body[key] !== null && body[key] !== undefined && typeof body[key] !== 'boolean') {
+        throw pushError(400, 'INVALID_REQUEST', `${key} 必须为布尔值`);
+      }
+    }
+    if (formal && 'confirm' in body && typeof body.confirm !== 'boolean') {
+      throw pushError(400, 'INVALID_REQUEST', 'confirm 必须为布尔值');
+    }
+  }
+
+  function resolveMockTemplateForRequest(body) {
+    if (isPlainObj(body.template)) {
+      const rawSegs = Array.isArray(body.template.segments) ? body.template.segments : [];
+      const segments = normalizeTemplateSegments(rawSegs);
+      const check = validateTemplateStructure({ segments });
+      if (!check.ok) {
+        const first = check.errors[0];
+        throw pushError(first.code === 'TEMPLATE_SAMPLE_LEAK' ? 422 : 400, first.code || 'INVALID_REQUEST', first.message || '模板不合法');
+      }
+      const samples = [];
+      for (const seg of rawSegs) {
+        if (seg && seg.kind === 'dynamic' && typeof seg.sample === 'string' && seg.sample.trim()) samples.push(seg.sample.trim());
+      }
+      if (Array.isArray(body.template.sampleValues)) {
+        for (const v of body.template.sampleValues) if (typeof v === 'string' && v.trim()) samples.push(v.trim());
+      }
+      return {
+        id: cleanText(body.template.id, 120) || null,
+        name: cleanText(body.template.name, 200) || '临时模板',
+        builtin: false,
+        version: Number.isFinite(Number(body.template.version)) && Number(body.template.version) >= 1 ? Math.floor(Number(body.template.version)) : 1,
+        segments,
+        updatedAt: '',
+        sampleValues: samples,
+      };
+    }
+    if (typeof body.rawText === 'string' && body.rawText.trim()) {
+      const parsed = parseGreetingTemplate(body.rawText);
+      if (parsed.error) throwTemplateResultError(parsed);
+      return {
+        id: null,
+        name: '临时模板',
+        builtin: false,
+        version: 1,
+        segments: normalizeTemplateSegments(parsed.template.segments),
+        updatedAt: '',
+        sampleValues: Array.isArray(parsed.sampleValues) ? parsed.sampleValues.slice() : [],
+      };
+    }
+    const list = Array.isArray(data.greetingTemplates) ? data.greetingTemplates : [];
+    const defaultId = computeDefaultTemplateId(list);
+    const templateId = cleanText(body.templateId, 120) || defaultId;
+    if (templateId === DEFAULT_TEMPLATE_ID) {
+      const builtin = cloneGreetingValue(DEFAULT_GREETING_TEMPLATE);
+      return { ...builtin, segments: normalizeTemplateSegments(builtin.segments), sampleValues: [] };
+    }
+    const found = list.find((t) => t && t.id === templateId);
+    if (!found) throw pushError(404, 'TEMPLATE_NOT_FOUND', '模板不存在或已被删除');
+    return { ...found, segments: normalizeTemplateSegments(found.segments), sampleValues: [] };
+  }
+
+  function resolveMockTemplateContext(job, { resumeId = '', useProfile = false } = {}) {
+    const profile = normalizeProfile(data.profile || {});
+    if (useProfile) return { profile, resume: null, identitySource: 'profile', resumeId: '' };
+    if (resumeId) {
+      const resume = findResume(resumeId);
+      if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在或已被删除');
+      return { profile, resume, identitySource: 'resume', resumeId: resume.id };
+    }
+    const matched = (Array.isArray(data.applications) ? data.applications : []).filter(
+      (a) => a && a.jobId === job.id && a.resumeSnapshot && isPlainObj(a.resumeSnapshot.content)
+    );
+    const app = matched[matched.length - 1];
+    if (app) {
+      const snapshotContent = app.resumeSnapshot.content;
+      const snapId = cleanText(app.resumeId, 120) || cleanText(app.resumeSnapshot.resumeId, 120);
+      const rec = snapId ? findResume(snapId) : null;
+      const resume = rec
+        ? { ...rec, content: snapshotContent }
+        : { id: snapId, name: cleanText(app.resumeSnapshot.name, 200) || '投递快照', updatedAt: app.updatedAt || '', content: snapshotContent };
+      return { profile, resume, identitySource: 'application-snapshot', resumeId: snapId };
+    }
+    return { profile, resume: null, identitySource: 'profile', resumeId: '' };
+  }
+
+  function buildMockTemplateFill(template, ctx, job, body) {
+    const samples = [];
+    const pushSample = (v) => {
+      const s = cleanText(v, 200);
+      if (s.length >= 2 && !samples.includes(s)) samples.push(s);
+    };
+    if (Array.isArray(body.sampleValues)) body.sampleValues.forEach(pushSample);
+    if (isPlainObj(body.template)) {
+      if (Array.isArray(body.template.sampleValues)) body.template.sampleValues.forEach(pushSample);
+      if (Array.isArray(body.template.segments)) {
+        for (const seg of body.template.segments) {
+          if (seg && seg.kind === 'dynamic' && typeof seg.sample === 'string') pushSample(seg.sample);
+        }
+      }
+    }
+    if (template && Array.isArray(template.sampleValues)) template.sampleValues.forEach(pushSample);
+
+    const fill = fillGreetingTemplate(template, { profile: ctx.profile, resume: ctx.resume, job }, {
+      overrides: body.overrides,
+      manualText: body.manualText,
+      temporaryText: body.temporaryText,
+      omitLocationTitle: body.omitLocationTitle !== false,
+      useAI: body.useAI === true,
+    });
+    if (fill.error) throwTemplateResultError(fill);
+    const validation = validateFilledGreeting(fill.text, {
+      template,
+      sampleValues: samples,
+      context: { profile: ctx.profile, resume: ctx.resume, job },
+    });
+    if (!validation.ok) {
+      const first = validation.errors[0] || { code: 'INVALID_REQUEST', message: '话术校验失败' };
+      throw pushError(first.code === 'TEMPLATE_SAMPLE_LEAK' ? 422 : 400, first.code || 'INVALID_REQUEST', first.message || '话术校验失败');
+    }
+    const previewHash = computePreviewHash({
+      job,
+      profile: ctx.profile,
+      resume: ctx.resume,
+      template,
+      templateId: template.id || '',
+      overrides: body.overrides,
+      omitLocationTitle: body.omitLocationTitle !== false,
+      useAI: body.useAI === true,
+      resumeId: ctx.resumeId,
+      useProfile: body.useProfile === true,
+      identitySource: ctx.identitySource,
+    });
+    return { fill, previewHash };
+  }
+
+  function applyMockGreetingMark(job, greetingBase, at) {
+    const previousStatus = typeof job.status === 'string' && job.status ? job.status : 'new';
+    const canMark = previousStatus === 'new';
+    const nextStatus = canMark ? 'greeted' : previousStatus;
+    const greeting = { ...greetingBase };
+    delete greeting.undo;
+    let undo = null;
+    if (canMark) {
+      const undoId = createId('gundo');
+      undo = { undoId, previousStatus };
+      greeting.undo = { undoId, previousStatus, markedAt: at };
+    }
+    return { status: nextStatus, greeting, undo, newlyMarked: canMark };
+  }
+
+  function defaultExtensionDispatch(method, seg, body) {
+    const head = seg[0] || '';
+    const s1 = seg[1] || '';
+    const s2 = seg[2] || '';
+    const s3 = seg[3] || '';
+
+    // W2: GET /api/skills/catalog
+    if (head === 'skills' && s1 === 'catalog' && seg.length === 2 && method === 'GET') {
+      return { skills: clone(SKILLS) };
+    }
+
+    // W2: POST /api/resumes/skill/recommend
+    if (head === 'resumes' && s1 === 'skill' && s2 === 'recommend' && seg.length === 3 && method === 'POST') {
+      if (!isPlainObj(body)) throw pushError(400, 'INVALID_REQUEST', '请求体必须为对象');
+      let content = null;
+      if (isPlainObj(body.content)) content = normalizeProfile(body.content);
+      else if (typeof body.resumeId === 'string' && body.resumeId.trim()) {
+        const resume = findResume(body.resumeId.trim());
+        if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在');
+        content = normalizeProfile(resume.content || {});
+      }
+      let job = null;
+      const jobId = typeof body.jobId === 'string' && body.jobId.trim() ? body.jobId.trim() : '';
+      if (jobId) {
+        job = findJob(jobId);
+        if (!job) throw pushError(404, 'JOB_NOT_FOUND', '岗位不存在');
+      }
+      return recommendSkills({
+        resumeId: body.resumeId || null,
+        jobId: jobId || null,
+        job,
+        jobCategory: body.jobCategory || null,
+        scope: isPlainObj(body.scope) ? body.scope : { kind: 'resume' },
+        contentType: body.contentType,
+        content,
+        overflow: body.overflow === true,
+        locks: body.locks,
+        claims: body.claims,
+        hasClaims: body.hasClaims === true,
+      });
+    }
+
+    // W2: POST /api/resumes/skill/run（最新草稿 content 优先，零落库，离线本地规则）
+    if (head === 'resumes' && s1 === 'skill' && s2 === 'run' && seg.length === 3 && method === 'POST') {
+      const started = Date.now();
+      if (!isPlainObj(body)) throw pushError(400, 'INVALID_REQUEST', '请求体必须为对象');
+      const skillId = typeof body.skillId === 'string' ? body.skillId.trim() : '';
+      if (!skillId) throw pushError(400, 'INVALID_REQUEST', '缺少 skillId');
+      if (skillId === 'S07') throw pushError(400, 'SKILL_NOT_ENABLED', 'S07 价值挖掘本轮未启用（先整理）');
+      if (skillId === 'S08') throw pushError(400, 'SKILL_SCOPE_UNSUPPORTED', 'S08 个性化话术请走话术接口');
+      if (!SKILL_IDS.includes(skillId)) throw pushError(400, 'INVALID_REQUEST', `未知 Skill：${skillId}`);
+      if (!isPlainObj(body.scope)) throw pushError(400, 'INVALID_REQUEST', '缺少 scope');
+
+      const hasContent = body.content !== undefined && body.content !== null;
+      const resumeId = typeof body.resumeId === 'string' && body.resumeId.trim() ? body.resumeId.trim() : '';
+      let baseRevision = body.baseRevision !== undefined && body.baseRevision !== null ? Number(body.baseRevision) : null;
+      let base = null;
+      if (hasContent) {
+        if (!isPlainObj(body.content)) throw pushError(400, 'INVALID_REQUEST', 'content 必须为对象');
+        // 与 server/routes/resume-skills.mjs 同构：契约 §5.2 未保存草稿必须带 baseHash
+        if (body.baseHash === undefined || body.baseHash === null || !String(body.baseHash).trim()) {
+          throw pushError(400, 'INVALID_REQUEST', '草稿内容必须提供 baseHash（请基于最新草稿内容计算后重试）');
+        }
+        base = normalizeProfile(body.content);
+        if (resumeId) {
+          const resume = findResume(resumeId);
+          if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在');
+          const curRev = normalizeResumeRevision(resume.revision);
+          if (baseRevision !== null && curRev !== baseRevision) {
+            throw pushError(409, 'STALE_REVISION', '简历已被更新，请刷新后重新生成', {
+              currentRevision: curRev,
+              currentContentHash: hashResumeContent(resume.content || {}),
+            });
+          }
+          if (baseRevision === null) baseRevision = curRev;
+        }
+        if (baseRevision === null) baseRevision = 0;
+      } else {
+        if (!resumeId) throw pushError(400, 'INVALID_REQUEST', '需要提供 resumeId 或 content（未保存草稿）');
+        const resume = findResume(resumeId);
+        if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在');
+        const curRev = normalizeResumeRevision(resume.revision);
+        if (baseRevision !== null && curRev !== baseRevision) {
+          throw pushError(409, 'STALE_REVISION', '简历已被更新，请刷新后重新生成', {
+            currentRevision: curRev,
+            currentContentHash: hashResumeContent(resume.content || {}),
+          });
+        }
+        base = normalizeProfile(resume.content || {});
+        if (baseRevision === null) baseRevision = curRev;
+      }
+      const computedHash = hashResumeContent(base);
+      if (body.baseHash !== undefined && body.baseHash !== null && String(body.baseHash)) {
+        if (String(body.baseHash).trim().toLowerCase() !== computedHash.toLowerCase()) {
+          throw pushError(400, 'HASH_MISMATCH', '草稿内容与 baseHash 不一致，请刷新后重试');
+        }
+      }
+      const jobId = typeof body.jobId === 'string' && body.jobId.trim() ? body.jobId.trim() : '';
+      let job = null;
+      if (jobId) {
+        job = findJob(jobId);
+        if (!job) throw pushError(404, 'JOB_NOT_FOUND', '岗位不存在');
+      }
+      if (skillId === 'S02' && !job) throw pushError(400, 'JOB_REQUIRED', 'S02 岗位匹配必须关联岗位（jobId）');
+
+      let scope;
+      try {
+        scope = normalizeScopeForSkills(body.scope, normalizeContentForSkills(base));
+      } catch (err) {
+        if (err instanceof SkillError) {
+          throw pushError(err.status || (SKILL_ERROR_CODES[err.code] && SKILL_ERROR_CODES[err.code].status) || 400, err.code, err.message, err.details);
+        }
+        throw pushError(400, 'INVALID_REQUEST', err && err.message ? err.message : 'scope 无效');
+      }
+
+      const overflow = body.overflow !== undefined
+        ? body.overflow === true
+        : (isPlainObj(body.pagination) ? Number(body.pagination.pageCount) > Number(body.pagination.targetPages || 1) : undefined);
+      let result;
+      try {
+        result = runSkillLocal({
+          ...body,
+          skillId,
+          content: base,
+          scope,
+          job,
+          locks: Array.isArray(body.locks) ? body.locks : [],
+          baseRevision,
+          baseHash: computedHash,
+          overflow,
+          mode: ['conservative', 'strategy'].includes(body.mode) ? body.mode : 'conservative',
+          instruction: typeof body.instruction === 'string' ? body.instruction : '',
+        }, {
+          draft: draftEngine,
+          tightenLayout: tightenLayoutOnce,
+          now: nowIso(),
+        });
+      } catch (err) {
+        if (err instanceof SkillError) {
+          throw pushError(err.status || (SKILL_ERROR_CODES[err.code] && SKILL_ERROR_CODES[err.code].status) || 422, err.code, err.message, err.details);
+        }
+        throw err;
+      }
+      return {
+        requestId: body.requestId || null,
+        skillId,
+        status: result.status,
+        source: 'local',
+        offline: true,
+        model: null,
+        baseRevision,
+        baseHash: computedHash,
+        scope,
+        patch: result.patch,
+        preview: result.preview,
+        suggestions: result.suggestions || [],
+        warnings: result.warnings || [],
+        violations: result.violations || [],
+        timing: { elapsedMs: Math.max(0, Date.now() - started) },
+        createdAt: nowIso(),
+        offlineReason: body.offline === true ? 'local_requested' : 'no_key',
+        ...(result.matchMatrix ? { matchMatrix: result.matchMatrix } : {}),
+        ...(result.audit ? { audit: result.audit } : {}),
+        ...(result.stats ? { stats: result.stats } : {}),
+        ...(result.oneLineHint ? { oneLineHint: result.oneLineHint } : {}),
+        ...(result.additionDraft ? { additionDraft: result.additionDraft } : {}),
+      };
+    }
+
+    // W3: /api/greeting-templates/*（静态路由优先于 :id）
+    if (head === 'greeting-templates') {
+      const list = Array.isArray(data.greetingTemplates) ? data.greetingTemplates : [];
+      if (seg.length === 1 && method === 'GET') {
+        const defaultId = computeDefaultTemplateId(list);
+        return {
+          templates: [presentBuiltinTemplate(defaultId), ...list.map((t) => presentTemplate(t, defaultId))],
+          defaultTemplateId: defaultId,
+        };
+      }
+      if (seg.length === 1 && method === 'POST') {
+        if (list.length >= TEMPLATE_LIMITS.templatesMax) throw pushError(400, 'INVALID_REQUEST', `模板数量已达上限（${TEMPLATE_LIMITS.templatesMax} 个）`);
+        const at = nowIso();
+        const prepared = prepareTemplateForSave({
+          name: body.name,
+          rawText: body.rawText !== undefined ? body.rawText : body.text,
+          segments: body.segments,
+          isDefault: body.isDefault === true || body.is_default === true,
+          id: createId('tpl'),
+          createdAt: at,
+          updatedAt: at,
+          version: 1,
+        });
+        if (prepared.error) throwTemplateResultError(prepared);
+        const template = prepared.template;
+        if (!Array.isArray(data.greetingTemplates)) data.greetingTemplates = [];
+        if (template.isDefault) for (const item of data.greetingTemplates) item.isDefault = false;
+        data.greetingTemplates.push(template);
+        persist();
+        const defaultId = computeDefaultTemplateId(data.greetingTemplates);
+        return { template: presentTemplate(template, defaultId), defaultTemplateId: defaultId };
+      }
+      if (seg.length === 2 && s1 === 'parse' && method === 'POST') {
+        const raw = body.rawText !== undefined ? body.rawText : body.text;
+        if (typeof raw !== 'string' || !raw.trim()) throw pushError(400, 'INVALID_REQUEST', '请提供需要识别的参考话术（rawText）');
+        const parsed = parseGreetingTemplate(raw);
+        if (parsed.error) throwTemplateResultError(parsed);
+        return {
+          template: parsed.template,
+          fieldsUsed: parsed.fieldsUsed,
+          unknownPlaceholders: parsed.unknownPlaceholders,
+          warnings: parsed.warnings,
+          normalizedText: parsed.normalizedText,
+          sampleValues: parsed.sampleValues,
+        };
+      }
+      if (seg.length === 2 && s1 === 'from-text' && method === 'POST') {
+        if (list.length >= TEMPLATE_LIMITS.templatesMax) throw pushError(400, 'INVALID_REQUEST', `模板数量已达上限（${TEMPLATE_LIMITS.templatesMax} 个）`);
+        const text = body.text !== undefined ? body.text : body.rawText;
+        if (typeof text !== 'string' || !text.trim()) throw pushError(400, 'INVALID_REQUEST', '请提供需要另存的话术文本（text）');
+        let resume = null;
+        let job = null;
+        const resumeId = cleanText(body.resumeId, 120);
+        if (resumeId) {
+          resume = findResume(resumeId);
+          if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在或已被删除');
+        }
+        const jobId = cleanText(body.jobId, 120);
+        if (jobId) {
+          job = findJob(jobId);
+          if (!job) throw pushError(404, 'JOB_NOT_FOUND', '岗位不存在或已被删除');
+        }
+        const at = nowIso();
+        const result = fromTextToTemplate(text, {
+          name: body.name,
+          isDefault: body.isDefault === true || body.is_default === true,
+          id: createId('tpl'),
+          now: at,
+          context: { profile: normalizeProfile(data.profile || {}), resume, job: job || {} },
+        });
+        if (result.error) throwTemplateResultError(result);
+        const template = result.template;
+        template.version = 1;
+        template.createdAt = at;
+        template.updatedAt = at;
+        template.sampleValues = [];
+        if (!Array.isArray(data.greetingTemplates)) data.greetingTemplates = [];
+        if (template.isDefault) for (const item of data.greetingTemplates) item.isDefault = false;
+        data.greetingTemplates.push(template);
+        persist();
+        const defaultId = computeDefaultTemplateId(data.greetingTemplates);
+        return {
+          template: presentTemplate(template, defaultId),
+          defaultTemplateId: defaultId,
+          fieldsUsed: result.fieldsUsed || [],
+          warnings: result.warnings || [],
+        };
+      }
+      if (seg.length === 2 && s1 === 'restore-default' && method === 'POST') {
+        if (!Array.isArray(data.greetingTemplates)) data.greetingTemplates = [];
+        for (const item of data.greetingTemplates) item.isDefault = false;
+        persist();
+        return { defaultTemplateId: DEFAULT_TEMPLATE_ID, template: presentBuiltinTemplate(DEFAULT_TEMPLATE_ID) };
+      }
+      if (seg.length === 2 && s1 === 'default' && method === 'PUT') {
+        const templateId = cleanText(body.templateId, 120);
+        if (!templateId) throw pushError(400, 'INVALID_REQUEST', '请提供 templateId');
+        if (!Array.isArray(data.greetingTemplates)) data.greetingTemplates = [];
+        if (templateId === DEFAULT_TEMPLATE_ID) {
+          for (const item of data.greetingTemplates) item.isDefault = false;
+          persist();
+          return { defaultTemplateId: DEFAULT_TEMPLATE_ID, template: presentBuiltinTemplate(DEFAULT_TEMPLATE_ID) };
+        }
+        const target = data.greetingTemplates.find((t) => t && t.id === templateId);
+        if (!target) throw pushError(404, 'TEMPLATE_NOT_FOUND', '模板不存在或已被删除');
+        for (const item of data.greetingTemplates) item.isDefault = item.id === templateId;
+        target.updatedAt = nowIso();
+        persist();
+        return { defaultTemplateId: templateId, template: presentTemplate(target, templateId) };
+      }
+      if (seg.length === 2 && method === 'PUT') {
+        if (s1 === DEFAULT_TEMPLATE_ID) throw pushError(403, 'BUILTIN_TEMPLATE', '内置默认模板不可修改，请另存为自定义模板');
+        if (!Array.isArray(data.greetingTemplates)) data.greetingTemplates = [];
+        const index = data.greetingTemplates.findIndex((t) => t && t.id === s1);
+        if (index < 0) throw pushError(404, 'TEMPLATE_NOT_FOUND', '模板不存在或已被删除');
+        const existing = data.greetingTemplates[index];
+        if (existing.builtin === true) throw pushError(403, 'BUILTIN_TEMPLATE', '内置默认模板不可修改，请另存为自定义模板');
+        const at = nowIso();
+        const hasContentUpdate = body.rawText !== undefined || body.segments !== undefined;
+        const prepared = prepareTemplateForSave({
+          name: body.name !== undefined ? body.name : existing.name,
+          rawText: hasContentUpdate ? body.rawText : undefined,
+          segments: body.segments !== undefined ? body.segments : (hasContentUpdate ? undefined : existing.segments),
+          isDefault: body.isDefault !== undefined ? body.isDefault === true : existing.isDefault === true,
+          id: existing.id,
+          createdAt: existing.createdAt || at,
+          updatedAt: at,
+          version: (Number(existing.version) || 1) + 1,
+        });
+        if (prepared.error) throwTemplateResultError(prepared);
+        const next = prepared.template;
+        if (body.isDefault === true) {
+          for (const item of data.greetingTemplates) item.isDefault = item.id === s1;
+        } else {
+          next.isDefault = existing.isDefault === true && body.isDefault !== false;
+        }
+        data.greetingTemplates[index] = next;
+        persist();
+        const defaultId = computeDefaultTemplateId(data.greetingTemplates);
+        return { template: presentTemplate(next, defaultId), defaultTemplateId: defaultId };
+      }
+      if (seg.length === 2 && method === 'DELETE') {
+        if (s1 === DEFAULT_TEMPLATE_ID) throw pushError(403, 'BUILTIN_TEMPLATE', '内置默认模板不可删除');
+        if (!Array.isArray(data.greetingTemplates)) data.greetingTemplates = [];
+        const target = data.greetingTemplates.find((t) => t && t.id === s1);
+        if (!target) throw pushError(404, 'TEMPLATE_NOT_FOUND', '模板不存在或已被删除');
+        if (target.builtin === true) throw pushError(403, 'BUILTIN_TEMPLATE', '内置默认模板不可删除');
+        data.greetingTemplates = data.greetingTemplates.filter((t) => t && t.id !== s1);
+        if (target.isDefault === true) {
+          for (const item of data.greetingTemplates) item.isDefault = false;
+        }
+        persist();
+        return { ok: true, defaultTemplateId: computeDefaultTemplateId(data.greetingTemplates) };
+      }
+    }
+
+    // W3: POST /api/jobs/:id/greeting/preview | formal | undo
+    if (head === 'jobs' && seg.length === 4 && s2 === 'greeting' && method === 'POST') {
+      const job = findJob(s1);
+      if (!job) throw pushError(404, 'JOB_NOT_FOUND', '岗位不存在或已被删除');
+      if (s3 === 'preview') {
+        validateGreetingReqTypes(body, false);
+        const template = resolveMockTemplateForRequest(body);
+        const ctx = resolveMockTemplateContext(job, {
+          resumeId: cleanText(body.resumeId, 120),
+          useProfile: body.useProfile === true,
+        });
+        const built = buildMockTemplateFill(template, ctx, job, body);
+        return {
+          previewId: createId('prev'),
+          previewHash: built.previewHash,
+          jobId: job.id,
+          jobUpdatedAt: job.updatedAt || '',
+          resumeId: ctx.resumeId || '',
+          identitySource: ctx.identitySource,
+          templateId: template.id || null,
+          templateName: template.name || '临时模板',
+          text: built.fill.text,
+          tips: built.fill.tips,
+          segments: built.fill.segments,
+          resolvedFields: built.fill.resolvedFields,
+          missingFields: built.fill.missingFields,
+          warnings: built.fill.warnings,
+          source: 'local',
+          offline: true,
+          writes: 'none',
+          generatedAt: nowIso(),
+        };
+      }
+      if (s3 === 'formal') {
+        validateGreetingReqTypes(body, true);
+        if (body.confirm !== true) throw pushError(400, 'INVALID_REQUEST', '正式生成需要 confirm:true 确认');
+        if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== null && String(body.expectedUpdatedAt) !== String(job.updatedAt || '')) {
+          throw pushError(409, 'JOB_CHANGED', '岗位已更新，请重新预览后再确认', { currentUpdatedAt: job.updatedAt || '' });
+        }
+        const template = resolveMockTemplateForRequest(body);
+        const ctx = resolveMockTemplateContext(job, {
+          resumeId: cleanText(body.resumeId, 120),
+          useProfile: body.useProfile === true,
+        });
+        const built = buildMockTemplateFill(template, ctx, job, body);
+        const hasPreviewHash = typeof body.previewHash === 'string' && body.previewHash.trim() !== '';
+        if (hasPreviewHash && body.previewHash.trim() !== built.previewHash) {
+          throw pushError(409, 'PREVIEW_STALE', '预览后岗位、简历、身份或模板已变化，请重新预览后再确认', { currentPreviewHash: built.previewHash });
+        }
+        const confirmedText = typeof body.confirmedText === 'string' ? body.confirmedText : '';
+        if (confirmedText && confirmedText !== built.fill.text) {
+          throw pushError(409, 'PREVIEW_STALE', '确认文本与当前输入生成结果不一致，请重新预览', { currentPreviewHash: built.previewHash });
+        }
+        const at = nowIso();
+        const greetingBase = {
+          text: built.fill.text,
+          tips: built.fill.tips,
+          updatedAt: at,
+          templateId: template.id || null,
+          templateName: template.name || '临时模板',
+          templateVersion: template.version || 1,
+          source: 'local',
+          offline: true,
+          previewHash: built.previewHash,
+        };
+        const mark = applyMockGreetingMark(job, greetingBase, at);
+        job.status = mark.status;
+        job.greeting = mark.greeting;
+        job.updatedAt = at;
+        persist();
+        return {
+          greeting: clone(mark.greeting),
+          job: clone(job),
+          markedSent: mark.status === 'greeted',
+          newlyMarked: mark.newlyMarked,
+          applicationsTouched: false,
+          sentExternally: false,
+          undo: mark.undo,
+          source: 'local',
+          offline: true,
+          previewHash: built.previewHash,
+          generatedAt: at,
+        };
+      }
+      if (s3 === 'undo') {
+        const undoId = cleanText(body.undoId, 120);
+        if (!undoId) throw pushError(400, 'INVALID_REQUEST', '缺少 undoId');
+        const greeting = job.greeting && typeof job.greeting === 'object' ? job.greeting : null;
+        const snap = greeting && greeting.undo && typeof greeting.undo === 'object' ? greeting.undo : null;
+        if (!snap || snap.undoId !== undoId) {
+          throw pushError(409, 'GREETING_UNDO_INVALID', '撤销已过期或已使用，请刷新岗位状态', { reason: 'undo_expired' });
+        }
+        if (job.status !== 'greeted') {
+          throw pushError(409, 'GREETING_UNDO_INVALID', '岗位状态已变化，无法撤销该标记', { reason: 'status_changed', currentStatus: job.status || 'new' });
+        }
+        const previousStatus = typeof snap.previousStatus === 'string' && snap.previousStatus ? snap.previousStatus : 'new';
+        const nextGreeting = { ...greeting };
+        delete nextGreeting.undo;
+        job.status = previousStatus;
+        job.greeting = nextGreeting;
+        persist();
+        return {
+          job: clone(job),
+          restored: true,
+          previousStatus,
+          undo: null,
+          markedSent: previousStatus === 'greeted',
+          applicationsTouched: false,
+          sentExternally: false,
+        };
+      }
+    }
+
+    return undefined;
+  }
+
   /* -------------------------- 路由分发 -------------------------- */
-  async function dispatch(method, seg, body) {
+  async function dispatch(method, seg, body, query = {}) {
     const head = seg[0] || '';
     const id = seg[1] || '';
     const sub = seg[2] || '';
+
+    // W0 共享 mock 扩展点：调用方传入的 extensions.dispatch 优先，未命中则走内置 W2/W3 默认扩展，再继续内置路由。
+    if (extensions && typeof extensions.dispatch === 'function') {
+      const handled = await extensions.dispatch({
+        method,
+        seg,
+        path: `/${seg.map((s) => encodeURIComponent(s)).join('/')}`,
+        body,
+        query,
+        data,
+        persist,
+        clone,
+        nowIso,
+        createId,
+        pushError,
+        normalizeProfile,
+        contentHash: hashResumeContent,
+        findJob,
+        findResume,
+        presentResume,
+      });
+      if (handled !== undefined) return handled;
+    }
+
+    const defaultHandled = defaultExtensionDispatch(method, seg, body);
+    if (defaultHandled !== undefined) return defaultHandled;
 
     /* ---- health / state ---- */
     if (method === 'GET' && head === 'health' && seg.length === 1) {
@@ -2175,6 +3859,9 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     /* ---- profile ---- */
     if (head === 'profile' && seg.length === 1 && method === 'PUT') {
       const next = normalizeProfile(body.profile);
+      if (!body.profile || typeof body.profile !== 'object' || !Object.prototype.hasOwnProperty.call(body.profile, 'links')) {
+        next.links = Array.isArray(data.profile && data.profile.links) ? clone(data.profile.links) : [];
+      }
       next.items = next.items.map((it) => ({ ...it, id: it.id || createId('item') }));
       data.profile = next;
       persist();
@@ -2189,14 +3876,22 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         if (!['master', 'tailored', 'optimized'].includes(kindInput)) {
           throw pushError(400, 'VALIDATION_ERROR', 'kind 必须为 master、tailored 或 optimized');
         }
+        if (body.content && typeof body.content === 'object' && body.content.links !== undefined) {
+          const linkErrors = validateLinks(body.content.links);
+          if (linkErrors.length) throw pushError(400, 'VALIDATION_ERROR', `content.${linkErrors[0]}`);
+        }
         const now = nowIso();
         const resume = normalizeResume({
           name: str(body.name).trim() || '未命名简历',
           kind: kindInput,
-          jobId: body.jobId || null,
+          jobId: resumeJobId(body.jobId),
           content: body.content || data.profile,
           changes: body.changes || [],
           note: body.note || '',
+          revision: 1,
+          history: [],
+          ...(body.parentResumeId !== undefined ? { parentResumeId: body.parentResumeId } : {}),
+          ...(body.sourceRevision !== undefined ? { sourceRevision: body.sourceRevision } : {}),
           createdAt: now,
           updatedAt: now,
         });
@@ -2239,7 +3934,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       if (id === 'structure' && method === 'POST' && seg.length === 2) {
         const text = str(body.text).trim();
         if (!text) throw pushError(400, 'VALIDATION_ERROR', '请提供简历文本（text）');
-        return { ...resumeStructure({ text }), source: 'mock' };
+        return { ...resumeStructure({ text, layout: body.layout }), source: 'mock' };
       }
       if (id === 'optimize' && method === 'POST' && seg.length === 2) {
         const mode = body.mode === undefined || body.mode === null || body.mode === '' ? 'conservative' : body.mode;
@@ -2252,10 +3947,15 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         const profile = normalizeProfile(body.profile);
         let job = null;
         if (body.jobId !== undefined && body.jobId !== null && body.jobId !== '') {
-          job = findJob(String(body.jobId));
+          if (typeof body.jobId !== 'string') throw pushError(400, 'VALIDATION_ERROR', 'jobId 必须为字符串');
+          job = findJob(body.jobId);
           if (!job) throw pushError(404, 'JOB_NOT_FOUND', '关联的岗位不存在');
         }
-        return { ...optimizeResume({ profile, mode, job }), source: 'mock' };
+        if (body.local !== undefined && typeof body.local !== 'boolean') {
+          throw pushError(400, 'VALIDATION_ERROR', 'local 必须为布尔值');
+        }
+        const local = body.local === true;
+        return { ...optimizeResume({ profile, mode, job }), source: local ? 'local' : 'mock', local };
       }
       if (seg.length === 2 && id && (method === 'PUT' || method === 'DELETE')) {
         const idx = data.resumes.findIndex((r) => r.id === id);
@@ -2269,19 +3969,59 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         if (body.name !== undefined && (typeof body.name !== 'string' || !body.name.trim())) {
           throw pushError(400, 'VALIDATION_ERROR', '简历名称不能为空');
         }
+        if (body.content && typeof body.content === 'object' && body.content.links !== undefined) {
+          const linkErrors = validateLinks(body.content.links);
+          if (linkErrors.length) throw pushError(400, 'VALIDATION_ERROR', `content.${linkErrors[0]}`);
+        }
+        const currentRevision = normalizeResumeRevision(current.revision);
+        if (body.expectedRevision !== undefined && body.expectedRevision !== null) {
+          if (!Number.isInteger(body.expectedRevision) || body.expectedRevision < 1) {
+            throw pushError(400, 'VALIDATION_ERROR', 'expectedRevision 必须为大于等于 1 的整数');
+          }
+          if (body.expectedRevision !== currentRevision) {
+            const err = pushError(409, 'STALE_REVISION', '简历已被更新，请刷新或另存为新版本后再保存');
+            err.details = { currentRevision, currentContentHash: hashResumeContent(current.content) };
+            throw err;
+          }
+        }
+        let contentInput = body.content !== undefined ? body.content : current.content;
+        if (body.content !== undefined && body.content && typeof body.content === 'object' && !Object.prototype.hasOwnProperty.call(body.content, 'links')) {
+          contentInput = { ...body.content, links: Array.isArray(current.content && current.content.links) ? clone(current.content.links) : [] };
+        }
+        let historyNext = Array.isArray(current.history) ? current.history : [];
+        if (body.content !== undefined) {
+          const nextContentPreview = normalizeProfile(contentInput);
+          if (hashResumeContent(nextContentPreview) !== hashResumeContent(current.content)) {
+            historyNext = appendResumeHistory(current.history, {
+              createdAt: nowIso(),
+              label: '保存前快照',
+              reason: typeof body.historyReason === 'string' && body.historyReason.trim() ? body.historyReason.trim().slice(0, 80) : 'update-current',
+              content: normalizeProfile(current.content),
+            }, {
+              normalizeContent: normalizeProfile,
+              hash: hashResumeContent,
+              makeId: () => createId('snap'),
+            });
+          }
+        }
         const updated = normalizeResume({
           ...current,
+          jobId: body.jobId !== undefined ? resumeJobId(body.jobId) : current.jobId,
           name: body.name !== undefined ? body.name.trim().slice(0, 100) : current.name,
-          content: body.content !== undefined ? body.content : current.content,
+          content: contentInput,
           note: body.note !== undefined ? body.note : current.note,
           changes: body.changes !== undefined ? body.changes : current.changes,
+          revision: currentRevision + 1,
+          history: historyNext,
+          ...(body.parentResumeId !== undefined ? { parentResumeId: body.parentResumeId } : {}),
+          ...(body.sourceRevision !== undefined ? { sourceRevision: body.sourceRevision } : {}),
           updatedAt: nowIso(),
         });
         updated.id = current.id;
         updated.createdAt = current.createdAt;
         data.resumes[idx] = updated;
         persist();
-        return { resume: clone(updated) };
+        return { resume: clone(presentResume(updated)) };
       }
     }
 
@@ -2291,19 +4031,15 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       if (seg.length === 1 && method === 'POST') {
         const jdText = str(body.jdText);
         if (!jdText.trim()) throw pushError(400, 'JD_REQUIRED', '岗位描述（jdText）不能为空');
+        validateTailoredDefault(body.useTailoredResume);
         if (body.priority !== undefined && body.priority !== null && body.priority !== '' && !['high', 'medium', 'low'].includes(body.priority)) {
           throw pushError(400, 'INVALID_PRIORITY', '优先级必须为 high、medium 或 low');
         }
         const parsedFields = parseJobFields(jdText);
-        const parsed = {
-          keywords: parsedFields.keywords,
-          responsibilities: parsedFields.responsibilities,
-          requirements: parsedFields.requirements,
-          skills: parsedFields.skills,
-        };
+        const parsed = normalizeParsedInput(parsedFields);
         // 与真实后端一致：允许前端提交手工修正后的 parsed 字段覆盖解析结果
         if (body.parsed && typeof body.parsed === 'object' && !Array.isArray(body.parsed)) {
-          const provided = normalizeParsed(body.parsed);
+          const provided = normalizeParsedInput(body.parsed);
           for (const key of ['keywords', 'responsibilities', 'requirements', 'skills']) {
             if (provided[key].length) parsed[key] = provided[key];
           }
@@ -2321,6 +4057,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
           parsed,
           analysis: null,
           tailoredResumeId: null,
+          status: 'new',
           greeting: { text: '', tips: [], updatedAt: '' },
           createdAt: now,
           updatedAt: now,
@@ -2342,8 +4079,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         );
       }
       if (seg.length === 2 && id && method === 'PUT') {
-        const job = findJob(id);
-        if (!job) throw pushError(404, 'JOB_NOT_FOUND', '未找到该岗位');
+        const current = findJob(id);
+        if (!current) throw pushError(404, 'JOB_NOT_FOUND', '未找到该岗位');
+        const job = { ...current };
+        if ('useTailoredResume' in body) {
+          validateTailoredDefault(body.useTailoredResume, hasTailoredResume(current, data.resumes));
+          job.useTailoredResume = body.useTailoredResume;
+        }
         if (body.title !== undefined && str(body.title).trim()) job.title = str(body.title).trim();
         if (body.company !== undefined && str(body.company).trim()) job.company = str(body.company).trim();
         for (const key of ['location', 'salary', 'url', 'notes']) {
@@ -2359,7 +4101,24 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
           }
           job.priority = body.priority;
         }
+        if (body.status !== undefined) {
+          if (typeof body.status !== 'string' || !JOB_STATUSES.includes(body.status.trim())) {
+            throw pushError(400, 'INVALID_STATUS', '岗位状态必须为 new 或 greeted');
+          }
+          job.status = body.status.trim();
+          if (job.greeting && typeof job.greeting === 'object' && job.greeting.undo) {
+            delete job.greeting.undo;
+          }
+        }
+        if (body.parsed && typeof body.parsed === 'object' && !Array.isArray(body.parsed)) {
+          const provided = normalizeParsedInput(body.parsed);
+          job.parsed = normalizeParsedInput(job.parsed);
+          for (const key of Object.keys(provided)) {
+            if (Object.hasOwn(body.parsed, key)) job.parsed[key] = provided[key];
+          }
+        }
         job.updatedAt = nowIso();
+        Object.assign(current, job);
         persist();
         return { job: clone(job) };
       }
@@ -2385,7 +4144,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         const job = findJob(id);
         if (!job) throw pushError(404, 'JOB_NOT_FOUND', '未找到该岗位');
         const { profile } = resolveProfileForJob(id, body.resumeId);
-        const mode = body.mode === 'aggressive' ? 'aggressive' : 'conservative';
+        const mode = typeof body.mode === 'string' && body.mode.trim() ? body.mode.trim().slice(0, 30) : 'standard';
         const result = tailorResume({ profile, job, mode });
         const now = nowIso();
         const resume = normalizeResume({
@@ -2407,18 +4166,35 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       if (seg.length === 3 && id && sub === 'greeting' && method === 'POST') {
         const job = findJob(id);
         if (!job) throw pushError(404, 'JOB_NOT_FOUND', '未找到该岗位');
-        let profile = null;
-        if (body.resumeId) {
-          profile = resolveProfileForJob(id, body.resumeId).profile;
-        }
-        if (!profile) {
+        let source = null;
+        if (body.useProfile === true) {
+          source = data.profile;
+        } else if (body.resumeId) {
+          source = resolveProfileForJob(id, body.resumeId).profile;
+        } else {
           const matchedApps = data.applications.filter((a) => a.jobId === job.id && a.resumeSnapshot && a.resumeSnapshot.content && typeof a.resumeSnapshot.content === 'object');
-          if (matchedApps.length) profile = matchedApps[matchedApps.length - 1].resumeSnapshot.content;
+          source = matchedApps.length ? matchedApps[matchedApps.length - 1].resumeSnapshot.content : data.profile;
         }
-        if (!profile) profile = data.profile;
+        const profile = mergeGreetingProfile(source, data.profile);
         const result = jobGreeting({ job, profile });
         job.greeting = { text: result.text, tips: result.tips, updatedAt: nowIso() };
+        job.status = 'greeted';
         job.updatedAt = nowIso();
+        persist();
+        return { greeting: clone(job.greeting), job: clone(job) };
+      }
+      if (seg.length === 3 && id && sub === 'greeting' && method === 'PUT') {
+        const job = findJob(id);
+        if (!job) throw pushError(404, 'JOB_NOT_FOUND', '未找到该岗位');
+        const text = str(body.text).replace(/\r\n?/g, '\n').trim().slice(0, 4000);
+        if (!text) throw pushError(400, 'GREETING_REQUIRED', '话术内容不能为空');
+        const tipsInput = Array.isArray(body.tips) ? body.tips.map((t) => str(t).trim().slice(0, 360)).filter(Boolean).slice(0, 6) : null;
+        const tips = tipsInput !== null
+          ? tipsInput
+          : (Array.isArray(job.greeting && job.greeting.tips) ? job.greeting.tips : []);
+        const at = nowIso();
+        job.greeting = { text, tips, updatedAt: at };
+        job.updatedAt = at;
         persist();
         return { greeting: clone(job.greeting), job: clone(job) };
       }
@@ -2532,6 +4308,9 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
 
     /* ---- interviews ---- */
     if (head === 'interviews') {
+      if (seg.length === 2 && id === 'reverse-summary' && method === 'GET') {
+        return demoReverseSummary(query);
+      }
       if (seg.length === 1 && method === 'GET') {
         return { interviews: clone(data.interviews) };
       }
@@ -2554,19 +4333,17 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         const interview = findInterview(id);
         if (!interview) throw pushError(404, 'INTERVIEW_NOT_FOUND', '未找到该模拟面试');
         if (sub === 'answer' && method === 'POST') return answerInterview(interview, body);
-        if (sub === 'reverse' && method === 'POST') {
-          const q = str(body.question).trim();
-          if (!q) throw pushError(400, 'QUESTION_REQUIRED', '请输入你想反问面试官的问题');
-          const job = interview.jobId ? findJob(interview.jobId) : null;
-          const result = interviewReverse({
-            job,
-            question: q,
-            history: interview.questions.filter((x) => x.answeredAt).map((x) => ({ question: x.text, answer: x.answer })),
-          });
-          return { answer: result.answer };
-        }
+        if (sub === 'reverse' && method === 'POST') return demoReversePersist(interview, body);
         if (sub === 'finish' && method === 'POST') return { interview: clone(finishInterview(interview)) };
-        if (sub === 'retry' && method === 'POST') return { interview: clone(retryInterview(interview)) };
+        if (sub === 'retry' && method === 'POST') return retryInterview(interview, body);
+        if (sub === 'hint' && method === 'POST') return demoHint(interview, body);
+        if (sub === 'example' && method === 'POST') return demoExample(interview, body);
+        if (sub === 'retry-summary' && method === 'GET') return demoRetrySummary(interview, query);
+      }
+      if (seg.length === 5 && id && sub === 'questions' && seg[4] === 'rescore' && method === 'POST') {
+        const interview = findInterview(id);
+        if (!interview) throw pushError(404, 'INTERVIEW_NOT_FOUND', '未找到该模拟面试');
+        return demoRescoreInterview(interview, seg[3]);
       }
     }
 
@@ -2627,6 +4404,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
           applications: clone(data.applications),
           interviews: clone(data.interviews),
           reviews: clone(data.reviews),
+          greetingTemplates: clone(data.greetingTemplates),
         };
       }
       if (id === 'import' && method === 'POST' && seg.length === 2) {
@@ -2651,6 +4429,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
             applications: data.applications,
             interviews: data.interviews,
             reviews: data.reviews,
+            greetingTemplates: data.greetingTemplates,
             settings: clone(settings),
           }));
         } catch { /* 备份失败不阻塞演示导入 */ }
@@ -2695,15 +4474,69 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       if (!profile.layout || typeof profile.layout !== 'object' || Array.isArray(profile.layout)) {
         errors.push(`${prefix}.layout 必须为对象`);
       } else {
-        for (const field of ['fontSize', 'lineHeight', 'marginMm']) {
+        for (const field of ['fontSize', 'lineHeight', 'marginMm', 'spacing']) {
           const v = profile.layout[field];
           if (v !== undefined && v !== null && typeof v !== 'number') errors.push(`${prefix}.layout.${field} 必须为数字`);
         }
       }
     }
+    if (profile.customFields !== undefined && profile.customFields !== null) {
+      if (!Array.isArray(profile.customFields)) {
+        errors.push(`${prefix}.customFields 必须为数组`);
+      } else {
+        profile.customFields.forEach((field, index) => {
+          if (!field || typeof field !== 'object' || Array.isArray(field)) {
+            errors.push(`${prefix}.customFields[${index}] 必须为对象`);
+            return;
+          }
+          for (const key of ['label', 'value']) {
+            const v = field[key];
+            if (v !== undefined && v !== null && typeof v !== 'string') errors.push(`${prefix}.customFields[${index}].${key} 必须为字符串`);
+          }
+        });
+      }
+    }
     if (profile.skills !== undefined) {
       if (!Array.isArray(profile.skills)) errors.push(`${prefix}.skills 必须为数组`);
       else if (profile.skills.some((x) => typeof x !== 'string')) errors.push(`${prefix}.skills 中的每一项必须为字符串`);
+    }
+    if (profile.skillLines !== undefined && profile.skillLines !== null) {
+      if (!Array.isArray(profile.skillLines)) errors.push(`${prefix}.skillLines 必须为数组`);
+      else profile.skillLines.forEach((line, index) => {
+        if (!line || typeof line !== 'object' || Array.isArray(line)) {
+          errors.push(`${prefix}.skillLines[${index}] 必须为对象`);
+          return;
+        }
+        for (const key of ['label', 'content']) {
+          const v = line[key];
+          if (v !== undefined && v !== null && typeof v !== 'string') errors.push(`${prefix}.skillLines[${index}].${key} 必须为字符串`);
+        }
+      });
+    }
+    if (profile.sectionOrder !== undefined && profile.sectionOrder !== null) {
+      if (!Array.isArray(profile.sectionOrder) || profile.sectionOrder.some((x) => typeof x !== 'string')) errors.push(`${prefix}.sectionOrder 必须为字符串数组`);
+    }
+    if (profile.sectionTitles !== undefined && profile.sectionTitles !== null) {
+      if (!profile.sectionTitles || typeof profile.sectionTitles !== 'object' || Array.isArray(profile.sectionTitles)) errors.push(`${prefix}.sectionTitles 必须为对象`);
+      else for (const [key, val] of Object.entries(profile.sectionTitles)) {
+        if (typeof val !== 'string') errors.push(`${prefix}.sectionTitles.${key} 必须为字符串`);
+      }
+    }
+    if (profile.customSections !== undefined && profile.customSections !== null) {
+      if (!Array.isArray(profile.customSections)) errors.push(`${prefix}.customSections 必须为数组`);
+      else profile.customSections.forEach((sec, index) => {
+        if (!sec || typeof sec !== 'object' || Array.isArray(sec)) {
+          errors.push(`${prefix}.customSections[${index}] 必须为对象`);
+          return;
+        }
+        if (sec.kind !== undefined && !['entries', 'lines', 'text'].includes(sec.kind)) errors.push(`${prefix}.customSections[${index}].kind 必须为 entries、lines 或 text`);
+        if (sec.lines !== undefined && !Array.isArray(sec.lines)) errors.push(`${prefix}.customSections[${index}].lines 必须为数组`);
+        if (sec.items !== undefined && !Array.isArray(sec.items)) errors.push(`${prefix}.customSections[${index}].items 必须为数组`);
+        for (const field of ['id', 'title']) {
+          const v = sec[field];
+          if (v !== undefined && v !== null && typeof v !== 'string') errors.push(`${prefix}.customSections[${index}].${field} 必须为字符串`);
+        }
+      });
     }
     if (profile.items !== undefined) {
       if (!Array.isArray(profile.items)) {
@@ -2725,6 +4558,9 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
           }
         });
       }
+    }
+    if (profile.links !== undefined && profile.links !== null) {
+      for (const message of validateLinks(profile.links)) errors.push(`${prefix}.${message}`);
     }
   }
 
@@ -2752,6 +4588,9 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
           return;
         }
         if (entry.id !== undefined && typeof entry.id !== 'string') errors.push(`${name}[${index}].id 必须为字符串`);
+        if (name === 'jobs' && entry.useTailoredResume !== undefined && typeof entry.useTailoredResume !== 'boolean') {
+          errors.push(`jobs[${index}].useTailoredResume 必须为布尔值`);
+        }
       });
     }
     if (Array.isArray(input.resumes)) {
@@ -2762,6 +4601,30 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         }
         if (resume.content !== undefined) validateProfileShape(resume.content, errors, `resumes[${index}].content`);
         if (resume.changes !== undefined && !Array.isArray(resume.changes)) errors.push(`resumes[${index}].changes 必须为数组`);
+        if (resume.revision !== undefined && resume.revision !== null && (!Number.isInteger(resume.revision) || resume.revision < 1)) {
+          errors.push(`resumes[${index}].revision 必须为大于等于 1 的整数`);
+        }
+        if (resume.history !== undefined && resume.history !== null) {
+          if (!Array.isArray(resume.history)) errors.push(`resumes[${index}].history 必须为数组`);
+          else resume.history.forEach((entry, hIndex) => {
+            if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+              errors.push(`resumes[${index}].history[${hIndex}] 必须为对象`);
+              return;
+            }
+            if (entry.content !== undefined) validateProfileShape(entry.content, errors, `resumes[${index}].history[${hIndex}].content`);
+          });
+        }
+      });
+    }
+    if (input.greetingTemplates !== undefined && input.greetingTemplates !== null) {
+      if (!Array.isArray(input.greetingTemplates)) errors.push('greetingTemplates 必须为数组');
+      else input.greetingTemplates.forEach((entry, index) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          errors.push(`greetingTemplates[${index}] 必须为对象`);
+          return;
+        }
+        if (entry.id !== undefined && typeof entry.id !== 'string') errors.push(`greetingTemplates[${index}].id 必须为字符串`);
+        if (entry.segments !== undefined && !Array.isArray(entry.segments)) errors.push(`greetingTemplates[${index}].segments 必须为数组`);
       });
     }
     return errors;
@@ -2784,25 +4647,49 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     return `模拟面试 · ${label} ${round || '综合'}`;
   }
 
-  function makeQuestion({ text, kind, index, isFollowUp = false, rootId = null, at }) {
-    const qid = createId('q');
-    return {
+  function makeQuestion({ text, kind, index, isFollowUp = false, rootId = null, at, sourceJobId = null, sourceJobTitle = "", sourceCompany = "", competency = "", source = "", origin = "", fingerprint = "", resumeVersion = null, retryOfQuestionId = "", attemptMode = "" }) {
+    const qid = createId("q");
+    const q = {
       id: qid,
       index,
       text,
-      kind: kind || 'behavior',
-      answer: '',
+      kind: kind || "behavior",
+      answer: "",
       askedAt: at || nowIso(),
       answeredAt: null,
       evaluation: null,
       isFollowUp: Boolean(isFollowUp),
       rootId: isFollowUp ? (rootId || null) : qid,
+      origin: origin || (isFollowUp ? "follow_up" : "planned"),
     };
+    if (sourceJobId) q.sourceJobId = sourceJobId;
+    if (sourceJobTitle) q.sourceJobTitle = str(sourceJobTitle);
+    if (sourceCompany) q.sourceCompany = str(sourceCompany);
+    if (competency) q.competency = str(competency);
+    if (source) q.source = str(source);
+    if (fingerprint) q.fingerprint = str(fingerprint);
+    if (resumeVersion) q.resumeVersion = clone(resumeVersion);
+    if (retryOfQuestionId) q.retryOfQuestionId = str(retryOfQuestionId);
+    if (attemptMode) q.attemptMode = str(attemptMode);
+    return q;
   }
 
-  function buildSession({ job, snapshot, style, round, durationMin, planned, at, retryOf = null }) {
-    const first = planned[0] || { text: '请先做一个 1-2 分钟的自我介绍，重点说说你与目标岗位最相关的经历和优势。', kind: 'opening' };
-    const firstQuestion = makeQuestion({ text: first.text, kind: first.kind, index: 0, isFollowUp: false, at });
+  function buildSession({ job, snapshot, style, round, durationMin, planned, at, mode = "real", snapshotRef = null, sourceApplicationId = null, practice = null, retryOf = null, retryQuestion = null, retryScopeKey = "", attemptMode = "independent", constraint = "", attemptOf = null, firstQuestion = null }) {
+    const first = planned[0] || { text: "请先做一个 1-2 分钟的自我介绍，重点说说你与目标岗位最相关的经历和优势。", kind: "opening" };
+    const firstQ = firstQuestion || makeQuestion({
+      text: first.text,
+      kind: first.kind,
+      index: 0,
+      isFollowUp: false,
+      at,
+      sourceJobId: job ? job.id : null,
+      sourceJobTitle: job ? job.title : "",
+      sourceCompany: job ? job.company : "",
+      competency: first.competency || "",
+      source: first.source || "",
+      fingerprint: "",
+      origin: retryOf ? "retry" : "planned",
+    });
     const session = normalizeInterview({
       jobId: job ? job.id : null,
       resumeId: snapshot.resumeId || null,
@@ -2811,17 +4698,34 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       style,
       round,
       durationMin,
-      status: 'in_progress',
-      questions: [firstQuestion],
-      planned: planned.map((q) => ({ text: q.text, kind: q.kind || 'behavior' })),
+      status: "in_progress",
+      questions: [firstQ],
+      planned: planned.map((q) => ({ text: q.text, kind: q.kind || "behavior", ...(q.competency ? { competency: q.competency } : {}), ...(q.source ? { source: q.source } : {}) })),
       currentIndex: 0,
       startedAt: at,
       endedAt: null,
       report: null,
-      source: 'mock',
+      source: "mock",
+      mode,
+      evaluationVersion: 2,
+      snapshotRef: snapshotRef || {
+        source: snapshot && snapshot.resumeId ? "resume" : "profile",
+        applicationId: sourceApplicationId || null,
+        resumeId: snapshot?.resumeId || null,
+        name: snapshot?.name || "",
+        lockedAt: snapshot?.lockedAt || at,
+      },
+      sourceApplicationId: sourceApplicationId || null,
+      reverse: { items: [], updatedAt: at },
+      attempts: [],
+      followUpCount: 0,
       createdAt: at,
       updatedAt: at,
+      ...(practice ? { practice } : {}),
       ...(retryOf ? { retryOf } : {}),
+      ...(retryQuestion ? { retryQuestion } : {}),
+      ...(retryScopeKey ? { retryScopeKey } : {}),
+      ...(retryOf ? { attemptMode, assisted: attemptMode !== "independent", hints: [], exampleViewedAt: null, example: null, constraint: str(constraint).slice(0, 200), attemptOf } : {}),
     });
     return session;
   }
@@ -2830,13 +4734,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
   function resolveInterviewSnapshot({ jobId, resumeId, at }) {
     if (jobId) {
       const apps = data.applications
-        .filter((a) => a.jobId === jobId && a.resumeSnapshot && typeof a.resumeSnapshot.content === 'object')
-        .sort((a, b) => str(b.updatedAt || '').localeCompare(str(a.updatedAt || '')));
+        .filter((a) => a.jobId === jobId && a.resumeSnapshot && typeof a.resumeSnapshot.content === "object")
+        .sort((a, b) => str(b.updatedAt || "").localeCompare(str(a.updatedAt || "")));
       if (apps.length) {
         const snap = apps[0].resumeSnapshot;
         return {
           resumeId: snap.resumeId || null,
-          name: str(snap.name) || '简历快照',
+          name: str(snap.name) || "简历快照",
           content: clone(snap.content),
           lockedAt: at,
         };
@@ -2844,27 +4748,93 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     }
     if (resumeId) {
       const resume = findResume(String(resumeId));
-      if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在或已被删除');
+      if (!resume) throw pushError(404, "RESUME_NOT_FOUND", "简历不存在或已被删除");
       return makeSnapshot(resume);
     }
-    return { resumeId: null, name: '个人经历库', content: clone(data.profile), lockedAt: at };
+    return { resumeId: null, name: "个人经历库", content: clone(data.profile), lockedAt: at };
+  }
+
+  function resolveInterviewSnapshotWithRef({ mode, jobId, resumeId, practice, at }) {
+    let snapshot = null;
+    let source = "profile";
+    let sourceApplicationId = null;
+    if (mode === "practice") {
+      if (resumeId) {
+        const resume = findResume(String(resumeId));
+        if (!resume) throw pushError(404, "RESUME_NOT_FOUND", "简历不存在或已被删除");
+        snapshot = makeSnapshot(resume);
+        source = "resume";
+      } else if (practice && practice.baseInterviewId) {
+        const base = findInterview(practice.baseInterviewId);
+        if (base && base.resumeSnapshot && typeof base.resumeSnapshot.content === "object") {
+          const snap = base.resumeSnapshot;
+          snapshot = { resumeId: snap.resumeId || null, name: str(snap.name) || "简历快照", content: clone(snap.content), lockedAt: at };
+          source = "interview";
+        }
+      }
+    }
+    // W5 集成：专项训练不读取投递快照（仅显式简历版本 / 练习依据会话 / 当前个人经历库）
+    if (!snapshot && mode !== "practice" && jobId) {
+      const apps = data.applications
+        .filter((a) => a.jobId === jobId && a.resumeSnapshot && typeof a.resumeSnapshot.content === "object")
+        .sort((a, b) => str(b.updatedAt || "").localeCompare(str(a.updatedAt || "")));
+      if (apps.length) {
+        const snap = apps[0].resumeSnapshot;
+        snapshot = { resumeId: snap.resumeId || null, name: str(snap.name) || "简历快照", content: clone(snap.content), lockedAt: at };
+        source = "application";
+        sourceApplicationId = apps[0].id || null;
+      }
+    }
+    if (!snapshot && resumeId) {
+      const resume = findResume(String(resumeId));
+      if (!resume) throw pushError(404, "RESUME_NOT_FOUND", "简历不存在或已被删除");
+      snapshot = makeSnapshot(resume);
+      source = "resume";
+    }
+    if (!snapshot) {
+      snapshot = { resumeId: null, name: "个人经历库", content: clone(data.profile), lockedAt: at };
+      source = "profile";
+    }
+    const snapshotRef = {
+      source,
+      applicationId: sourceApplicationId,
+      resumeId: snapshot.resumeId || null,
+      name: snapshot.name || "",
+      lockedAt: snapshot.lockedAt || at,
+    };
+    return { snapshot, snapshotRef, sourceApplicationId };
   }
 
   function createInterview(params) {
-    const style = ['gentle', 'standard', 'stress'].includes(params.style) ? params.style : 'standard';
-    const round = str(params.round).trim() || '综合';
-    if (round.length > 20) throw pushError(400, 'INVALID_ROUND', '面试轮次名称过长');
+    const style = ["gentle", "standard", "stress"].includes(params.style) ? params.style : "standard";
+    const round = str(params.round).trim() || "综合";
+    if (round.length > 20) throw pushError(400, "INVALID_ROUND", "面试轮次名称过长");
     const durationMin = Number(params.durationMin) || 15;
     if (!Number.isFinite(durationMin) || durationMin < 5 || durationMin > 120) {
-      throw pushError(400, 'INVALID_DURATION', '面试时长需在 5 到 120 分钟之间');
+      throw pushError(400, "INVALID_DURATION", "面试时长需在 5 到 120 分钟之间");
+    }
+    let mode = "real";
+    if (params.mode !== undefined && params.mode !== null && params.mode !== "") {
+      const m = str(params.mode).trim().toLowerCase();
+      if (m !== "real" && m !== "practice") throw pushError(400, "INVALID_MODE", "面试模式无效，可选 real / practice");
+      mode = m;
+    }
+    let practice = null;
+    if (mode === "practice") {
+      const p = params.practice && typeof params.practice === "object" && !Array.isArray(params.practice) ? params.practice : {};
+      const scope = p.scope === undefined || p.scope === null || p.scope === "" ? "full" : str(p.scope).trim();
+      if (scope !== "full" && scope !== "single_ability") throw pushError(400, "INVALID_PRACTICE_SCOPE", "专项训练范围无效，可选 full / single_ability");
+      const ability = str(p.ability).slice(0, 80);
+      if (scope === "single_ability" && !ability) throw pushError(400, "INVALID_PRACTICE_SCOPE", "单一能力专项训练需要指定能力项");
+      practice = { scope, ability, baseInterviewId: p.baseInterviewId ? str(p.baseInterviewId).slice(0, 120) : null, baseQuestionId: p.baseQuestionId ? str(p.baseQuestionId).slice(0, 120) : null };
     }
     let job = null;
     if (params.jobId) {
       job = findJob(String(params.jobId));
-      if (!job) throw pushError(404, 'JOB_NOT_FOUND', '岗位不存在或已被删除');
+      if (!job) throw pushError(404, "JOB_NOT_FOUND", "岗位不存在或已被删除");
     }
     const now = nowIso();
-    const snapshot = resolveInterviewSnapshot({ jobId: job ? job.id : null, resumeId: params.resumeId || null, at: now });
+    const { snapshot, snapshotRef, sourceApplicationId } = resolveInterviewSnapshotWithRef({ mode, jobId: job ? job.id : null, resumeId: params.resumeId || null, practice, at: now });
     const count = questionCountForDuration(durationMin);
     const { questions: plan } = interviewStart({
       job,
@@ -2875,7 +4845,20 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       count,
       knowledge: [],
     });
-    const interview = buildSession({ job, snapshot, style, round, durationMin, planned: plan, at: now });
+    const interview = buildSession({
+      job,
+      snapshot,
+      style,
+      round,
+      durationMin,
+      planned: plan,
+      at: now,
+      mode,
+      snapshotRef,
+      sourceApplicationId,
+      practice,
+      retryOf: null,
+    });
     data.interviews.push(interview);
     persist();
     return interview;
@@ -2885,10 +4868,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     if (interview.status === 'completed') {
       throw pushError(400, 'INTERVIEW_COMPLETED', '本次模拟面试已结束，无法继续作答');
     }
+    const skipped = body.skipped === true;
     const rawAnswer = typeof body.answer === 'string' ? body.answer : '';
     const answer = rawAnswer.trim();
-    if (!answer) throw pushError(400, 'EMPTY_ANSWER', '回答不能为空，请先输入你的回答再提交');
-    if (answer.length > 8000) throw pushError(400, 'ANSWER_TOO_LONG', '回答内容过长（最多 8000 字）');
+    if (!skipped) {
+      if (!answer) throw pushError(400, 'EMPTY_ANSWER', '回答不能为空，请先输入你的回答再提交');
+      if (answer.length > 8000) throw pushError(400, 'ANSWER_TOO_LONG', '回答内容过长（最多 8000 字）');
+    }
     const now = nowIso();
     const questions = Array.isArray(interview.questions) ? interview.questions : [];
     const questionId = typeof body.questionId === 'string' && body.questionId.trim() ? body.questionId.trim() : null;
@@ -2911,31 +4897,42 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       if (!target) throw pushError(400, 'ALREADY_ANSWERED', '当前没有待作答的题目（所有题目均已作答）');
     }
 
-    const job = interview.jobId ? findJob(interview.jobId) : null;
     const history = questions
       .filter((q) => q && q.answeredAt && q !== target && q.id !== target.id)
       .map((q) => ({
+        id: q.id || null,
         question: q.text,
         text: q.text,
         kind: q.kind,
         answer: q.answer || '',
-        score: q.evaluation && Number.isFinite(Number(q.evaluation.score)) ? Number(q.evaluation.score) : null,
+        score: q.evaluation && demoP0StatusOf(q.evaluation) === 'scored' && Number.isFinite(Number(q.evaluation.score)) ? Number(q.evaluation.score) : null,
         isFollowUp: Boolean(q.isFollowUp),
         rootId: q.rootId || null,
       }));
 
-    const evaluated = buildEvaluation(target.text, answer, interview.style);
-    target.answer = answer;
+    let evaluation;
+    let followUp = null;
+    if (skipped) {
+      evaluation = demoP0SkippedEvaluation();
+    } else {
+      const evaluated = buildEvaluation(target.text, answer, interview.style);
+      evaluation = evaluated.evaluation;
+      followUp = evaluated.followUp;
+    }
+    const safeFollowUp = evaluation.status === 'scored' ? followUp : null;
+    target.answer = skipped ? '' : answer;
     if (!target.askedAt) target.askedAt = now;
     target.answeredAt = now;
-    target.evaluation = evaluated.evaluation;
+    target.evaluation = evaluation;
+    if (skipped) {
+      target.skipped = true;
+      target.skippedAt = now;
+    }
 
-    // 与 packages/interview/engine.mjs 的 decideNext 保持一致的决策顺序：
-    // 1) 追问优先（同一主问题最多追问 2 层） 2) 继续计划题单 3) 否则结束
     const plannedList = (Array.isArray(interview.planned) && interview.planned.length
       ? interview.planned
       : questions.filter((q) => !q.isFollowUp).map((q) => ({ text: q.text, kind: q.kind })))
-      .map((q) => (typeof q === 'string' ? { text: q, kind: 'behavior' } : { text: str(q && q.text), kind: str(q && q.kind) || 'behavior' }))
+      .map((q) => (typeof q === 'string' ? { text: q, kind: 'behavior' } : { text: str(q && q.text), kind: str(q && q.kind) || 'behavior', ...(q && q.competency ? { competency: q.competency } : {}) }))
       .filter((q) => q.text);
     const plannedCount = plannedList.length || 1;
     const maxQuestions = Math.max(3, plannedCount) + 3;
@@ -2945,10 +4942,38 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     for (const h of history) {
       if (h.isFollowUp && (h.rootId || null) === rootKey) depth += 1;
     }
-    const followUpText = evaluated.followUp ? str(evaluated.followUp).trim() : '';
+    const totalFollowUps = Number(interview.followUpCount) || 0;
+    const followUpText = safeFollowUp ? str(safeFollowUp).trim() : '';
+    const isFollowUpQuestion = Boolean(target.isFollowUp || target.origin === 'follow_up');
+    let parentAnswer = '';
+    if (isFollowUpQuestion) {
+      const parent = history.find((h) => h && !h.isFollowUp && (h.id === rootKey || h.rootId === rootKey));
+      if (parent && parent.answer) parentAnswer = parent.answer;
+      else {
+        const answeredList = history.filter((h) => h && h.answer);
+        const nonFollow = [...answeredList].reverse().find((h) => !h.isFollowUp);
+        parentAnswer = (nonFollow || answeredList[answeredList.length - 1] || {}).answer || '';
+      }
+    }
+    const noNewInfo = isFollowUpQuestion && !demoExtractNewInfo(parentAnswer, answer).hasNewInfo;
+
+    let shouldFollowUp = false;
+    let stopReason = null;
+    // 与 packages/interview/p0-followup.mjs（W5 裁决顺序）一致：
+    // skipped → invalid_answer → not_scored → no_new_info → depth_limit → total_limit → max_questions → answered_enough
+    if (evaluation.status === 'skipped') stopReason = 'skipped';
+    else if (evaluation.status === 'invalid_answer') stopReason = 'invalid_answer';
+    else if (evaluation.status === 'scoring_failed' || evaluation.status === 'not_assessed') stopReason = 'not_scored';
+    else if (noNewInfo) stopReason = 'no_new_info';
+    else if (depth >= 1) stopReason = 'depth_limit';
+    else if (totalFollowUps >= 3) stopReason = 'total_limit';
+    else if (answeredCount + 1 > maxQuestions) stopReason = 'max_questions';
+    else if (!followUpText) stopReason = 'answered_enough';
+    else shouldFollowUp = true;
 
     let nextQuestion = null;
-    if (followUpText && depth < 2 && answeredCount <= plannedCount + 2 && answeredCount + 1 <= maxQuestions) {
+    if (shouldFollowUp) {
+      interview.followUpCount = totalFollowUps + 1;
       nextQuestion = makeQuestion({
         text: followUpText,
         kind: target.kind,
@@ -2956,6 +4981,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         isFollowUp: true,
         rootId: rootKey,
         at: now,
+        sourceJobId: target.sourceJobId || interview.jobId || null,
+        sourceJobTitle: target.sourceJobTitle || '',
+        sourceCompany: target.sourceCompany || '',
+        competency: target.competency || '',
+        origin: 'follow_up',
+        fingerprint: target.fingerprint || '',
+        resumeVersion: target.resumeVersion || null,
       });
       questions.push(nextQuestion);
       interview.questions = questions;
@@ -2972,6 +5004,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
           index: questions.length,
           isFollowUp: false,
           at: now,
+          sourceJobId: target.sourceJobId || interview.jobId || null,
+          sourceJobTitle: target.sourceJobTitle || '',
+          sourceCompany: target.sourceCompany || '',
+          competency: nextPlanned.competency || '',
+          origin: 'planned',
+          fingerprint: target.fingerprint || '',
+          resumeVersion: target.resumeVersion || null,
         });
         questions.push(nextQuestion);
         interview.questions = questions;
@@ -2984,13 +5023,277 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       interview.questions = questions;
       interview.currentIndex = questions.length;
     }
+
+    target.followUpDecision = {
+      shouldFollowUp,
+      stopReason,
+      budget: {
+        sameQuestionFollowUps: depth,
+        totalFollowUps: Number(interview.followUpCount) || 0,
+        maxSameQuestion: 1,
+        maxTotal: 3,
+      },
+      at: now,
+    };
     interview.updatedAt = now;
     persist();
     return {
       interview: clone(interview),
-      evaluation: clone(evaluated.evaluation),
+      evaluation: clone(evaluation),
       nextQuestion: nextQuestion ? clone(nextQuestion) : null,
+      followUpDecision: clone(target.followUpDecision),
+      stopReason,
     };
+  }
+
+  function demoExtractReverses(interview) {
+    if (!interview || typeof interview !== 'object') return [];
+    const rev = interview.reverse;
+    if (rev && typeof rev === 'object' && !Array.isArray(rev) && Array.isArray(rev.items)) return rev.items;
+    if (Array.isArray(rev)) return rev;
+    if (rev && typeof rev === 'object' && rev.question) return [rev];
+    if (Array.isArray(interview.reverses)) return interview.reverses;
+    return [];
+  }
+
+  const DEMO_REVERSE_LABELS = {
+    role: '岗位职责', team: '团队情况', salary: '薪资待遇', process: '面试流程',
+    growth: '成长发展', business: '业务方向', feedback: '表现反馈', result: '面试结果', end: '结束', other: '其他',
+  };
+
+  function demoReverseIntent(question) {
+    const q = str(question);
+    if (/薪资|工资|待遇|薪|福利|期权|五险|公积金/.test(q)) return 'salary';
+    if (/团队|氛围|文化|同事|汇报|管理|leader|上级|组织/.test(q)) return 'team';
+    if (/加班|作息|远程|办公|出差|地点/.test(q)) return 'team';
+    if (/流程|轮次|多久|后续|通知|反馈时间/.test(q)) return 'process';
+    if (/成长|培养|培训|晋升|发展|学习|考核|绩效/.test(q)) return 'growth';
+    if (/业务|产品|项目|方向|规划|挑战|客户|市场/.test(q)) return 'business';
+    if (/刚才|哪段|表现|评价|建议|不足/.test(q)) return 'feedback';
+    if (/能不能|会不会|录用|通过|offer|结果/.test(q)) return 'result';
+    if (/没别的问题|结束了|再见|结束/.test(q)) return 'end';
+    if (/职责|做什么|工作内容|岗位/.test(q)) return 'role';
+    return 'other';
+  }
+
+  function demoReverseBoundary(intent) {
+    if (intent === 'salary' || intent === 'team') return { boundary: 'needs_confirmation', boundaries: ['no_internal_facts', 'based_on_jd'] };
+    if (intent === 'result') return { boundary: 'no_commitment', boundaries: ['no_commitment'] };
+    return { boundary: 'ok', boundaries: [] };
+  }
+
+  function demoReversePersist(interview, body = {}) {
+    const question = str(body.question).trim();
+    if (!question) throw pushError(400, 'QUESTION_REQUIRED', '请输入你想反问的问题');
+    if (question.length > 500) throw pushError(400, 'QUESTION_TOO_LONG', '反问内容过长（最多 500 字）');
+    const job = interview.jobId ? findJob(interview.jobId) : null;
+    const history = (Array.isArray(interview.questions) ? interview.questions : [])
+      .filter((q) => q && q.answeredAt)
+      .map((q) => ({ question: q.text, answer: q.answer || '', questionId: q.id }));
+    const result = interviewReverse({ job, question, history });
+    const intent = demoReverseIntent(question);
+    const { boundary, boundaries } = demoReverseBoundary(intent);
+    let answer = str(result.answer);
+    if (intent === 'result' && !/以实际.*为准|正式通知/.test(answer)) answer += '具体结果请以正式通知为准。';
+    if (boundary !== 'ok' && !/以实际.*为准|以正式.*为准/.test(answer)) answer += '具体信息以实际沟通为准。';
+    const citations = [];
+    if (intent === 'feedback') {
+      for (const h of history.slice(-2)) {
+        const text = str(h.answer);
+        if (!text) continue;
+        const sentence = text.split(/[。！？!?\n；;]/).map((x) => x.trim()).find((x) => x.length >= 4) || text.slice(0, 40);
+        const ev = demoP0EvidenceFor(text, sentence);
+        if (ev) citations.push({ questionId: h.questionId || null, quote: ev.quote, start: ev.start, end: ev.end });
+        if (citations.length >= 2) break;
+      }
+    }
+    const at = nowIso();
+    const item = {
+      id: createId('revq'),
+      question,
+      answer,
+      intent,
+      intentLabel: DEMO_REVERSE_LABELS[intent] || '其他',
+      boundary,
+      boundaries,
+      citations,
+      phase: body.phase === 'ending' ? 'ending' : 'during',
+      at,
+    };
+    const existing = demoExtractReverses(interview);
+    interview.reverse = { items: [...existing, item], updatedAt: at };
+    interview.updatedAt = at;
+    persist();
+    return {
+      answer,
+      reverse: clone(item),
+      reverses: clone(interview.reverse.items),
+      intent,
+      intentLabel: item.intentLabel,
+      boundary,
+      boundaries,
+      citations: clone(citations),
+      interview: clone(interview),
+    };
+  }
+
+  function demoReverseSummary(query = {}) {
+    const jobIdFilter = query && query.jobId ? String(query.jobId) : '';
+    const groupsMap = new Map();
+    let total = 0;
+    for (const itv of data.interviews) {
+      const items = demoExtractReverses(itv);
+      if (!items.length) continue;
+      if (jobIdFilter && (itv.jobId || '') !== jobIdFilter) continue;
+      const key = itv.jobId || '';
+      let g = groupsMap.get(key);
+      if (!g) {
+        const job = key ? findJob(key) : null;
+        g = { jobId: key || null, jobTitle: job ? job.title : '综合练习', company: job ? job.company : '', count: 0, items: [] };
+        groupsMap.set(key, g);
+      }
+      for (const item of items) {
+        g.count += 1;
+        total += 1;
+        g.items.push({ interviewId: itv.id, interviewTitle: itv.title || '模拟面试', startedAt: itv.startedAt || itv.createdAt || null, ...clone(item) });
+      }
+    }
+    return { groups: [...groupsMap.values()], total };
+  }
+
+  function demoPracticeTarget(interview, body = {}) {
+    const isRetry = Boolean(interview && interview.retryQuestion && (interview.retryOf || interview.attemptOf));
+    if (!isRetry) throw pushError(400, 'NOT_RETRY_SESSION', '只有复练会话可以获取提示或示范');
+    const questions = Array.isArray(interview.questions) ? interview.questions : [];
+    if (questions.some((q) => q && q.answeredAt)) {
+      throw pushError(400, 'ATTEMPT_ALREADY_ANSWERED', '该题已作答，不能再获取提示或查看示范');
+    }
+    const target = body.questionId ? questions.find((q) => q && q.id === body.questionId) : questions.find((q) => q && !q.answeredAt);
+    if (!target) throw pushError(404, 'QUESTION_NOT_FOUND', '未找到对应的题目');
+    if (target.answeredAt) throw pushError(400, 'ATTEMPT_ALREADY_ANSWERED', '该题目已作答，不能再获取提示或示范');
+    return target;
+  }
+
+  function demoHint(interview, body = {}) {
+    demoPracticeTarget(interview, body);
+    const now = nowIso();
+    const text = '提示：先直接回应问题，再按“背景—你的关键动作—结果/指标—代价或护栏”组织，结合你真实做过的项目说明。';
+    interview.hints = Array.isArray(interview.hints) ? interview.hints : [];
+    interview.hints.push({ at: now, level: 1, text, requested: true });
+    if (interview.attemptMode !== 'after_example') interview.attemptMode = 'hinted';
+    interview.assisted = interview.attemptMode !== 'independent';
+    interview.questions = (Array.isArray(interview.questions) ? interview.questions : []).map((q) =>
+      q && !q.answeredAt ? { ...q, attemptMode: interview.attemptMode } : q
+    );
+    interview.updatedAt = now;
+    persist();
+    return { hint: { text, level: 1 }, attemptMode: interview.attemptMode, interview: clone(interview) };
+  }
+
+  function demoExample(interview, body = {}) {
+    demoPracticeTarget(interview, body);
+    const now = nowIso();
+    const text = '示范：可以按“结论—背景—行动—结果—复盘”组织回答：先给结论，再说明你个人负责的动作与取舍，用真实数字说明结果，并补充代价或护栏。';
+    interview.example = { text, at: now };
+    interview.exampleViewedAt = now;
+    interview.attemptMode = 'after_example';
+    interview.assisted = true;
+    interview.questions = (Array.isArray(interview.questions) ? interview.questions : []).map((q) =>
+      q && !q.answeredAt ? { ...q, attemptMode: 'after_example' } : q
+    );
+    interview.updatedAt = now;
+    persist();
+    return { example: clone(interview.example), attemptMode: interview.attemptMode, interview: clone(interview) };
+  }
+
+  function demoRetrySummary(original, query = {}) {
+    let targetOriginal = original;
+    let desiredQid = query && query.questionId ? String(query.questionId) : '';
+    if (original && original.retryQuestion && (original.retryOf || original.attemptOf)) {
+      const origId = (original.attemptOf && original.attemptOf.interviewId) || original.retryOf;
+      targetOriginal = data.interviews.find((it) => it && it.id === origId) || original;
+      if (!desiredQid) desiredQid = str(original.retryQuestion.questionId || original.retryQuestion.id);
+    }
+    const qid = desiredQid;
+    const attempts = (Array.isArray(targetOriginal.attempts) ? targetOriginal.attempts : [])
+      .filter((a) => !qid || a.questionId === qid)
+      .map((a) => {
+        const sess = data.interviews.find((it) => it && it.id === a.sessionId) || null;
+        const firstQ = sess && Array.isArray(sess.questions) ? sess.questions[0] : null;
+        const evRaw = firstQ && firstQ.evaluation && typeof firstQ.evaluation === 'object' ? firstQ.evaluation : null;
+        const evStatus = evRaw ? demoP0StatusOf(evRaw) : null;
+        const ev = evStatus === 'scored' ? evRaw : null;
+        const mode = (sess && sess.attemptMode) || a.attemptMode || 'independent';
+        const answered = Boolean(firstQ && firstQ.answeredAt);
+        return {
+          ...clone(a),
+          attemptId: a.id,
+          mode,
+          status: answered ? evStatus || 'not_assessed' : (sess && sess.status === 'completed' ? 'not_assessed' : a.status || 'pending'),
+          score: ev ? Number(ev.score) : null,
+          attemptMode: mode,
+          assisted: mode !== 'independent',
+          hintsCount: Array.isArray(sess && sess.hints) ? sess.hints.length : 0,
+          exampleViewed: Boolean(sess && (sess.exampleViewedAt || sess.example)),
+        };
+      });
+    const q = qid ? (Array.isArray(targetOriginal.questions) ? targetOriginal.questions : []).find((x) => x && x.id === qid) : null;
+    let baseEvRaw = q && q.evaluation && typeof q.evaluation === 'object' ? q.evaluation : null;
+    if (!baseEvRaw && original && original.retryQuestion && original.retryQuestion.evaluation) {
+      baseEvRaw = original.retryQuestion.evaluation;
+    }
+    const baseStatus = baseEvRaw ? demoP0StatusOf(baseEvRaw) : null;
+    const baseEv = baseStatus === 'scored' ? baseEvRaw : null;
+    const baseline = { score: baseEv ? Number(baseEv.score) : null, status: baseStatus };
+    const independent = [];
+    const excluded = [];
+    for (const a of attempts) {
+      if (a.attemptMode === 'independent') {
+        if (a.score !== null) {
+          independent.push({
+            attemptId: a.id,
+            sessionId: a.sessionId,
+            score: a.score,
+            status: a.status,
+            delta: baseline.score === null ? null : Math.round((a.score - baseline.score) * 10) / 10,
+          });
+        }
+      } else {
+        excluded.push({
+          id: a.id,
+          mode: a.attemptMode,
+          reason: a.attemptMode === 'hinted' ? '提示后作答，不计入独立进步比较' : '看示范后作答，不计入独立进步比较',
+        });
+      }
+    }
+    const last = independent.length ? independent[independent.length - 1] : null;
+    return {
+      attempts,
+      progress: {
+        baseline,
+        independent,
+        excluded,
+        delta: last ? last.delta : null,
+        label: '仅对比独立作答（未看提示/示范）',
+      },
+      questionId: qid || null,
+    };
+  }
+
+  function demoRescoreInterview(interview, qid) {
+    const questions = Array.isArray(interview.questions) ? interview.questions : [];
+    const target = questions.find((q) => q && q.id === qid);
+    if (!target) throw pushError(404, 'QUESTION_NOT_FOUND', '未找到对应的题目');
+    if (!target.answeredAt) throw pushError(400, 'QUESTION_NOT_ANSWERED', '该题目尚未作答，无法重评');
+    if (target.skipped) throw pushError(400, 'QUESTION_SKIPPED', '已跳过的题目无需重评');
+    const evaluated = buildEvaluation(target.text, target.answer || '', interview.style);
+    target.evaluation = evaluated.evaluation;
+    if (interview.status === 'completed' || interview.report) {
+      interview.report = demoP0BuildReport({ questions, reverses: demoExtractReverses(interview), style: interview.style });
+    }
+    interview.updatedAt = nowIso();
+    persist();
+    return { interview: clone(interview), evaluation: clone(evaluated.evaluation) };
   }
 
   function finishInterview(interview) {
@@ -3000,86 +5303,145 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     if (!answered.length) {
       throw pushError(400, 'NO_ANSWERS', '还没有作答任何题目，请至少完成 1 道题后再结束面试');
     }
-    const { report } = interviewReport({ questions, style: interview.style, job: interview.jobId ? findJob(interview.jobId) : null, resume: interview.resumeSnapshot });
+    interview.report = demoP0BuildReport({ questions, reverses: demoExtractReverses(interview), style: interview.style });
     interview.status = 'completed';
     interview.endedAt = nowIso();
-    interview.report = report;
     interview.currentIndex = questions.length;
     interview.updatedAt = interview.endedAt;
     persist();
     return interview;
   }
 
-  function retryInterview(old) {
+  function retryInterview(old, body = {}) {
     const now = nowIso();
     const job = old.jobId ? findJob(old.jobId) : null;
     const style = old.style || 'standard';
     const round = old.round || '综合';
     const durationMin = Number(old.durationMin) || 15;
+    const origQuestions = Array.isArray(old.questions) ? old.questions : [];
+    let origQ = null;
+    if (body.questionId) {
+      origQ = origQuestions.find((q) => q && q.id === body.questionId) || null;
+      if (!origQ) throw pushError(404, 'QUESTION_NOT_FOUND', '未找到对应的题目');
+      if (!origQ.answeredAt) throw pushError(400, 'NO_ANSWERED_QUESTION', '该题目尚未作答，无法复练');
+    } else {
+      const answered = origQuestions.filter((q) => q && q.answeredAt);
+      if (!answered.length) throw pushError(400, 'NO_ANSWERED_QUESTION', '还没有已作答的题目，无法复练');
+      const scored = answered.filter((q) => q.evaluation && demoP0StatusOf(q.evaluation) === 'scored');
+      const pool = scored.length ? scored : answered;
+      pool.sort((a, b) => Number((a.evaluation && a.evaluation.score) ?? 0) - Number((b.evaluation && b.evaluation.score) ?? 0));
+      origQ = pool[0];
+    }
+    const attemptModeInput = body.attemptMode === undefined || body.attemptMode === null || body.attemptMode === ''
+      ? 'independent'
+      : str(body.attemptMode);
+    if (!['independent', 'hinted', 'after_example'].includes(attemptModeInput)) {
+      throw pushError(400, 'INVALID_ATTEMPT_MODE', '尝试模式无效，可选 independent / hinted / after_example');
+    }
+    const constraint = str(body.constraint).slice(0, 200);
 
-    // 快照规则：优先该岗位当前投递快照；否则沿用原会话快照内容
     let snapshot = null;
-    if (old.jobId) {
-      const apps = data.applications
-        .filter((a) => a.jobId === old.jobId && a.resumeSnapshot && typeof a.resumeSnapshot.content === 'object')
-        .sort((a, b) => str(b.updatedAt || '').localeCompare(str(a.updatedAt || '')));
-      if (apps.length) {
-        const snap = apps[0].resumeSnapshot;
-        snapshot = { resumeId: snap.resumeId || null, name: str(snap.name) || '简历快照', content: clone(snap.content), lockedAt: now };
-      }
+    if (body.resumeId) {
+      const resume = findResume(String(body.resumeId));
+      if (!resume) throw pushError(404, 'RESUME_NOT_FOUND', '简历不存在或已被删除');
+      snapshot = makeSnapshot(resume);
     }
     if (!snapshot && old.resumeSnapshot && typeof old.resumeSnapshot.content === 'object') {
-      snapshot = { resumeId: old.resumeSnapshot.resumeId || null, name: str(old.resumeSnapshot.name) || '简历快照', content: clone(old.resumeSnapshot.content), lockedAt: now };
+      const s = old.resumeSnapshot;
+      snapshot = { resumeId: s.resumeId || null, name: str(s.name) || '简历快照', content: clone(s.content), lockedAt: now };
     }
     if (!snapshot) snapshot = resolveInterviewSnapshot({ jobId: old.jobId || null, resumeId: old.resumeId || null, at: now });
 
-    const targetCount = questionCountForDuration(durationMin);
-    const { questions: plan } = interviewStart({ job, resume: snapshot, style, round, durationMin, count: targetCount, knowledge: [] });
-
-    // 首题优先取 report.nextPractice[0]，否则取最低分已答题原文
-    let weakText = '';
-    let weakKind = '';
-    const origQuestions = Array.isArray(old.questions) ? old.questions : [];
-    if (old.report && Array.isArray(old.report.nextPractice) && old.report.nextPractice.length) {
-      weakText = str(old.report.nextPractice[0]).slice(0, 200);
-      const matched = origQuestions.find((q) => q && (q.text === weakText || q.text.includes(weakText) || weakText.includes(q.text)));
-      weakKind = matched && matched.kind ? matched.kind : 'behavior';
-    } else {
-      const answered = origQuestions.filter((q) => q && q.answeredAt).sort((a, b) => ((a.evaluation && a.evaluation.score) || 0) - ((b.evaluation && b.evaluation.score) || 0));
-      if (answered.length) {
-        weakText = str(answered[0].text).slice(0, 200);
-        weakKind = answered[0].kind || 'behavior';
-      }
-    }
-    const lowQ = origQuestions.filter((q) => q && q.answeredAt).sort((a, b) => ((a.evaluation && a.evaluation.score) || 0) - ((b.evaluation && b.evaluation.score) || 0))[0];
-    if (weakText && lowQ && !weakKind) weakKind = lowQ.kind || 'behavior';
-    if (weakText && weakKind === 'behavior' && lowQ && lowQ.kind) weakKind = lowQ.kind;
-
-    const planned = [];
-    const seen = new Set();
-    const addPlanned = (text, kind) => {
-      const t = str(text).slice(0, 200).trim();
-      if (!t) return;
-      const key = t.replace(/\s+/g, '').toLowerCase();
-      if (seen.has(key)) return;
-      seen.add(key);
-      planned.push({ text: t, kind: kind || 'behavior' });
+    const resumeHash = hashText(JSON.stringify(snapshot.content || {}));
+    const retryScopeKey = `${old.jobId || 'none'}|${resumeHash}|${origQ.id}`;
+    const resumeVersion = {
+      resumeId: snapshot.resumeId || null,
+      name: snapshot.name || '',
+      lockedAt: snapshot.lockedAt || now,
+      contentHash: String(resumeHash),
     };
-    if (weakText) addPlanned(weakText, weakKind);
-    for (const q of plan) {
-      if (planned.length >= targetCount) break;
-      addPlanned(q.text, q.kind);
-    }
-    let pad = 1;
-    while (planned.length < targetCount && pad <= 10) {
-      addPlanned(`请结合一个真实案例，谈谈你在${job && job.title ? job.title : '目标岗位'}相关工作中的做法与思考（第 ${pad} 题）。`, 'behavior');
-      pad += 1;
-    }
-    const finalPlanned = planned.length ? planned : plan;
-    const interview = buildSession({ job, snapshot, style, round, durationMin, planned: finalPlanned, at: now, retryOf: old.id });
+    const retryQuestion = {
+      interviewId: old.id,
+      questionId: origQ.id,
+      id: origQ.id,
+      text: origQ.text,
+      kind: origQ.kind,
+      competency: demoCompetencyForQuestion(origQ),
+      sourceJobId: origQ.sourceJobId || old.jobId || null,
+      sourceJobTitle: origQ.sourceJobTitle || (job ? job.title : ''),
+      sourceCompany: origQ.sourceCompany || (job ? job.company : ''),
+      fingerprint: origQ.fingerprint || old.questionSetFingerprint || '',
+      resumeVersion,
+      answer: str(origQ.answer),
+      answeredAt: origQ.answeredAt || null,
+      evaluation: clone(origQ.evaluation || null),
+      constraint,
+    };
+
+    // W5 集成：单题原题复练——planned 仅含原题对象（与 W3 p0-attempt.buildRetrySession 一致）
+    const competency = demoCompetencyForQuestion(origQ);
+    const planned = [{ text: origQ.text, kind: origQ.kind || 'behavior', competency }];
+    const firstSource = ['job', 'resume', 'behavior', 'knowledge'].includes(origQ.source) ? origQ.source : 'resume';
+
+    const firstQuestion = makeQuestion({
+      text: origQ.text,
+      kind: origQ.kind || 'behavior',
+      index: 0,
+      isFollowUp: false,
+      at: now,
+      sourceJobId: origQ.sourceJobId || old.jobId || null,
+      sourceJobTitle: origQ.sourceJobTitle || (job ? job.title : ''),
+      sourceCompany: origQ.sourceCompany || (job ? job.company : ''),
+      competency,
+      source: firstSource,
+      origin: 'retry',
+      fingerprint: origQ.fingerprint || old.questionSetFingerprint || '',
+      resumeVersion,
+      retryOfQuestionId: origQ.id,
+      attemptMode: attemptModeInput,
+    });
+    const interview = buildSession({
+      job,
+      snapshot,
+      style,
+      round,
+      durationMin,
+      planned,
+      at: now,
+      mode: 'practice',
+      snapshotRef: {
+        source: body.resumeId ? 'resume' : old.resumeSnapshot ? 'interview' : 'resume',
+        applicationId: null,
+        resumeId: snapshot.resumeId || null,
+        name: snapshot.name || '',
+        lockedAt: snapshot.lockedAt || now,
+      },
+      sourceApplicationId: null,
+      practice: { scope: 'single_ability', ability: competency, baseInterviewId: old.id, baseQuestionId: origQ.id },
+      retryOf: old.id,
+      retryQuestion,
+      retryScopeKey,
+      attemptMode: attemptModeInput,
+      constraint,
+      attemptOf: { interviewId: old.id, questionId: origQ.id },
+      firstQuestion,
+    });
+    const attempt = {
+      id: createId('att'),
+      questionId: origQ.id,
+      sessionId: interview.id,
+      attemptMode: attemptModeInput,
+      status: 'in_progress',
+      score: null,
+      retryScopeKey,
+      createdAt: now,
+    };
+    old.attempts = Array.isArray(old.attempts) ? old.attempts : [];
+    old.attempts.push(attempt);
+    old.updatedAt = now;
     data.interviews.push(interview);
     persist();
-    return interview;
+    return { interview: clone(interview), retryQuestion: clone(retryQuestion), attempt: clone(attempt) };
   }
 
   /* -------------------------- 分析 -------------------------- */
@@ -3183,8 +5545,26 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       });
     }
 
-    // 模拟面试统计
-    const completed = data.interviews.filter((it) => it && (it.status === 'completed' || (it.report && typeof it.report === 'object')));
+    // 模拟面试统计：真实模拟与专项训练分开（旧数据无 mode 按 real）；练习单独返回 interview.practice
+    const allInterviews = data.interviews.filter((it) => it && typeof it === 'object');
+    const isCompleted = (it) => it && (it.status === 'completed' || (it.report && typeof it.report === 'object'));
+    const completed = allInterviews.filter((it) => it.mode !== 'practice' && isCompleted(it));
+    const completedPractice = allInterviews.filter((it) => it.mode === 'practice' && isCompleted(it));
+    let practiceScoredCount = 0;
+    let practiceScoreSum = 0;
+    for (const it of completedPractice) {
+      const raw = it.report && it.report.overallScore;
+      if (raw === null || raw === undefined || raw === '') continue;
+      const n = Number(raw);
+      if (!Number.isFinite(n)) continue;
+      practiceScoredCount += 1;
+      practiceScoreSum += clamp(n, 0, 100);
+    }
+    const practiceStats = {
+      count: completedPractice.length,
+      scoredCount: practiceScoredCount,
+      avgScore: practiceScoredCount ? round1(practiceScoreSum / practiceScoredCount) : 0,
+    };
     const dims = ['content', 'structure', 'evidence', 'depth', 'clarity'];
     const avgByDimension = {};
     for (const d of dims) {
@@ -3232,7 +5612,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
       totals,
       directions,
       resumeVersions,
-      interview: { count: completed.length, avgByDimension, trend, weakTopics },
+      interview: { count: completed.length, avgByDimension, trend, weakTopics, practice: practiceStats },
       sample,
     };
     const weeklyResult = analyticsWeekly({ stats: { ...statsForWeekly, limited } });
@@ -3254,6 +5634,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
         avgByDimension,
         trend,
         weakTopics,
+        practice: practiceStats,
       },
       weekly,
       sample,
@@ -3289,7 +5670,13 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     p = p.replace(/^#/, '');
     if (!p.startsWith('/')) p = `/${p}`;
     p = p.replace(/^\/api(?=\/|$)/, '');
-    const [pathOnly] = p.split('?');
+    const [pathOnly, queryOnly] = p.split('?');
+    let query = {};
+    try {
+      query = Object.fromEntries(new URLSearchParams(queryOnly || '').entries());
+    } catch {
+      query = {};
+    }
     let seg;
     try {
       seg = pathOnly.split('/').filter(Boolean).map(decodeURIComponent);
@@ -3298,7 +5685,7 @@ export function createMockBackend({ fetchDemoData, storage } = {}) {
     }
     const b = body && typeof body === 'object' ? body : {};
     try {
-      return await dispatch(m, seg, b);
+      return await dispatch(m, seg, b, query);
     } catch (err) {
       if (err && err.isMockApiError) throw err;
       console.error('[mock-backend]', err);

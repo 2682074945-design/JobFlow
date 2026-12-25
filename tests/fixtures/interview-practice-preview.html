@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JobFlow · 原题复练视图预览</title>
+  <link rel="stylesheet" href="../../web/styles.css">
+  <link rel="stylesheet" href="../../web/views/interview-p0-practice.css">
+  <style>
+    html, body { height: auto; min-height: 100%; overflow: auto; }
+    body { padding: 18px; background: var(--c-bg); }
+    .preview-wrap { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .preview-head h1 { margin: 0 0 4px; font-size: 20px; }
+    .preview-head p { margin: 0; color: var(--c-muted); font-size: 13px; }
+    .preview-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .preview-card { min-width: 0; }
+    @media (max-width: 640px) {
+      body { padding: 10px; }
+      .preview-wrap { gap: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="preview-wrap" data-testid="practice-preview">
+    <header class="preview-head">
+      <h1>原题复练 · 视图预览</h1>
+      <p>保留原回答与原评分；提示与示范显式记录；进步只按独立作答比较。</p>
+    </header>
+    <div id="entry-slot" class="preview-row"></div>
+    <div id="mode-slot"></div>
+    <div id="origin-slot"></div>
+    <div id="compare-slot"></div>
+  </div>
+  <script type="module">
+    import {
+      renderPracticeEntry,
+      renderAttemptModeFields,
+      renderAttemptComparison,
+      renderRetryQuestionPanel
+    } from '../../web/lib/interview-practice-view.js';
+
+    const interview = {
+      id: 'itv_demo',
+      mode: 'practice',
+      attemptMode: 'hinted',
+      constraint: '如果研发资源减半，你会怎么调整方案？',
+      questions: [
+        { id: 'q_demo_1', text: '请结合一个 AI 产品项目，说明你如何判断要不要用 AI 以及如何验证效果。', answeredAt: '2026-12-25T09:00:00.000Z' }
+      ],
+      retryQuestion: {
+        questionId: 'q_demo_1',
+        text: '请结合一个 AI 产品项目，说明你如何判断要不要用 AI 以及如何验证效果。',
+        kind: 'resume',
+        answer: '我负责过一个 AI 客服项目，做了很多优化，效果很好，用户反馈也不错，领导很认可。',
+        evaluation: {
+          status: 'scored',
+          score: 42,
+          feedback: '回答了项目背景，但缺少具体动作与量化结果。'
+        }
+      }
+    };
+
+    document.getElementById('entry-slot').innerHTML = renderPracticeEntry({
+      interview,
+      questionId: 'q_demo_1'
+    });
+
+    document.getElementById('mode-slot').innerHTML = `<section class="card preview-card">${renderAttemptModeFields({
+      questionId: 'q_demo_1',
+      attemptMode: 'hinted',
+      constraint: '如果研发资源减半，你会怎么调整方案？',
+      hintText: '按“背景—任务—你的行动—量化结果”四步组织，至少补充一个具体数字并说明你的个人贡献。',
+      exampleText: '在 AI 客服知识库改版中，我先按高频问题分 5 类做意图识别，只召回 3 篇，并保留人工转接兜底；Top1 命中率从 58% 提升到 76%。'
+    })}</section>`;
+
+    document.getElementById('origin-slot').innerHTML = renderRetryQuestionPanel({ interview });
+
+    document.getElementById('compare-slot').innerHTML = renderAttemptComparison({
+      progress: {
+        baseline: { score: 42, status: 'scored' },
+        independent: [
+          { attemptId: 'att_1', sessionId: 'itv_practice_1', score: 68, status: 'scored', delta: 26 }
+        ],
+        excluded: [
+          { id: 'att_2', mode: 'hinted', reason: '使用了提示（提示后作答）' },
+          { id: 'att_3', mode: 'after_example', reason: '查看了示范（看示范后作答）' }
+        ],
+        delta: 26,
+        label: '仅对比独立作答（未看提示/示范）'
+      },
+      attempts: [
+        { attemptId: 'att_1', sessionId: 'itv_practice_1', attemptMode: 'independent', status: 'scored', score: 68 },
+        { attemptId: 'att_2', sessionId: 'itv_practice_2', attemptMode: 'hinted', status: 'scored', score: 78 },
+        { attemptId: 'att_3', sessionId: 'itv_practice_3', attemptMode: 'after_example', status: 'scored', score: 82 }
+      ]
+    });
+  </script>
+</body>
+</html>

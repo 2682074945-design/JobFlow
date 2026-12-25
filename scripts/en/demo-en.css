@@ -1,0 +1,37 @@
+/* English demo layout refinements (applied to the GitHub Pages demo only). */
+@media (min-width: 1000px) {
+  .applications-board {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    overflow-x: visible;
+  }
+}
+.app-card-head {
+  flex-wrap: wrap;
+}
+.app-card-head .app-stage-badge {
+  flex: 0 0 auto;
+}
+.app-card-buttons {
+  flex-wrap: wrap;
+}
+.app-card-buttons .btn {
+  white-space: nowrap;
+  flex: 1 1 auto;
+}
+.resume-paper,
+.resume-paper * {
+  word-spacing: normal;
+}
+.report-dim-row {
+  grid-template-columns: 130px minmax(0, 1fr) 32px;
+}
+@media (max-width: 640px) {
+  .report-dim-row {
+    grid-template-columns: 108px minmax(0, 1fr) 28px;
+  }
+}
+.greeting-template-grid select,
+.greeting-template-row select {
+  max-width: none;
+}

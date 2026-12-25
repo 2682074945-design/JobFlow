@@ -393,6 +393,26 @@ test('store: 导出不含密钥，导入前备份并整体替换，非法导入�
   }
 })
 
+test('store: 读取旧岗位时不写盘，缺省、非布尔或失效的默认开关均关闭', () => {
+  const dir = tmpDir()
+  try {
+    const store = createStore({ dataDir: dir, env: {} }).init()
+    store.setSection('resumes', [{ id: 'r1', jobId: 'j1' }, { id: 'r2', jobId: 'j2' }])
+    const file = path.join(dir, 'jobs.json')
+    const raw = JSON.stringify([
+      { id: 'j1', tailoredResumeId: 'r1' },
+      { id: 'j2', tailoredResumeId: 'r2', useTailoredResume: 'true' },
+      { id: 'j3', tailoredResumeId: 'r1', useTailoredResume: true },
+      { id: 'j4', tailoredResumeId: 'missing', useTailoredResume: true }
+    ])
+    fs.writeFileSync(file, raw)
+    assert.deepEqual(store.exportAll().jobs.map((job) => job.useTailoredResume), [false, false, false, false])
+    assert.equal(fs.readFileSync(file, 'utf8'), raw)
+  } finally {
+    rmDir(dir)
+  }
+})
+
 test('http-utils: routeMatch 参数解析', () => {
   assert.deepEqual(routeMatch('/api/resumes/:id', '/api/resumes/res_123'), { id: 'res_123' })
   assert.deepEqual(routeMatch('/api/health', '/api/health'), {})
@@ -588,7 +608,7 @@ test('mock resume.structure: 启发式提取、默认值与确定性', () => {
   assert.equal(exp.start, '2022.06')
   assert.equal(exp.bullets.length, 2)
   const proj = p.items.find((it) => it.type === 'project')
-  assert.equal(proj.title, 'JobFlow 求职工作台')
+  assert.equal(proj.title, 'JobFlow求职工作台')
   assert.ok(proj.bullets.length >= 2)
   for (const item of p.items) assert.ok(item.id && item.id.startsWith('item_'))
 

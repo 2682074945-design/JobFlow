@@ -3,6 +3,8 @@
 
 import { pickQuestionsFor } from '../knowledge/question-bank.mjs';
 import { stripPhotoForAI } from '../resume/rules.mjs';
+import { validateEvaluation, evaluateAnswerP0 } from './p0-score.mjs';
+import { aggregateQuestionsP0, buildReportP0 } from './p0-report.mjs';
 
 export const DIMENSION_KEYS = ['content', 'structure', 'evidence', 'depth', 'clarity'];
 export const DIMENSION_LABELS = {
@@ -455,46 +457,8 @@ function sanitizeQuotedPhrase(rawPhrase, answer) {
 }
 
 export function normalizeEvaluation(raw, answer = '') {
-  const src = raw && typeof raw === 'object' ? raw : {};
-  const dimsSrc = src.dimensions && typeof src.dimensions === 'object' ? src.dimensions : src;
-  const score = Math.round(clampNum(src.score, 0, 100, 60));
-  const dimensions = {};
-  for (const k of DIMENSION_KEYS) {
-    const v = dimsSrc[k];
-    dimensions[k] = Math.round(clampNum(v, 0, 100, score));
-  }
-  let feedback = str(src.feedback || src.comment || src.summary);
-  if (!feedback) feedback = `本题回答已记录，得分 ${score} 分。建议结合点评继续完善回答的结构与证据。`;
-  const summary = str(src.summary) || feedback;
-  const toStringList = (value, fallback) => {
-    const list = arr(value)
-      .map((x) => (typeof x === 'string' ? x.trim() : str(x?.text || x?.content || '')))
-      .filter(Boolean)
-      .slice(0, 5);
-    return list.length ? list : fallback;
-  };
-  const strengths = toStringList(src.strengths || src.advantages, [
-    score >= 75 ? '回答整体较为完整，能够正面回应问题' : '能够正面回应问题，表达态度积极',
-  ]);
-  const improvements = toStringList(src.improvements || src.suggestions || src.gaps, [
-    '建议用 STAR 结构补充具体行动和可量化结果，并突出个人贡献。',
-  ]);
-  let improvedAnswer = str(src.improvedAnswer || src.betterAnswer || src.improved_answer);
-  if (!improvedAnswer) {
-    improvedAnswer =
-      '建议按 STAR 结构重新组织回答：先交代背景与目标，再分点说明你个人的关键行动与取舍，最后用可量化的结果和复盘收获收尾。';
-  }
-  const quotedPhrase = sanitizeQuotedPhrase(src.quotedPhrase || src.quote || src.quoted, answer);
-  return {
-    score,
-    dimensions,
-    feedback,
-    summary,
-    strengths,
-    improvements,
-    improvedAnswer,
-    quotedPhrase,
-  };
+  // P0：严格校验；缺分/越界/非数字/缺维 → scoring_failed，绝不回退 60 或拿总分填维度
+  return validateEvaluation(raw, { answer }).evaluation;
 }
 
 function cleanFollowUpText(raw) {
@@ -513,26 +477,8 @@ export async function evaluateAnswer({
   answer = '',
   history = [],
 } = {}) {
-  const normalizedStyle = normalizeStyle(style);
-  const cleanAnswer = String(answer == null ? '' : answer).trim();
-  const qSrc = question && typeof question === 'object' ? question : { text: str(question) };
-  const qText = str(qSrc.text || qSrc.question);
-  const qKind = isValidKind(qSrc.kind) ? qSrc.kind : inferKind(qText, 0);
-  const payload = {
-    job: summarizeJob(job),
-    resume: summarizeResume(resume),
-    style: normalizedStyle,
-    question: { text: qText, kind: qKind },
-    answer: cleanAnswer,
-    history: summarizeHistory(history),
-  };
-  const { system, user } = buildEvaluatePrompts(payload);
-  const res = await ai.chat({ task: 'interview.evaluate', payload, system, user, json: true });
-  const rawEv = res && typeof res === 'object' && res.evaluation ? res.evaluation : res;
-  const evaluation = normalizeEvaluation(rawEv, cleanAnswer);
-  let followUp = cleanFollowUpText(res && typeof res === 'object' ? res.followUp : null);
-  if (followUp && normKey(followUp) === normKey(qText)) followUp = null;
-  return { evaluation, followUp };
+  // P0：委托两段式评分（规则闸门 + 模型判定 + 严格校验 + scoring_failed）
+  return evaluateAnswerP0({ ai, job, resume, style, question, answer, history });
 }
 
 // ---------------------------------------------------------------------------
@@ -659,23 +605,14 @@ export function zeroDimensions() {
 
 /** 只聚合 answeredAt 非空的题；未作答题目不计分。 */
 export function aggregateQuestions(questions = []) {
-  const answered = arr(questions).filter((q) => q && q.answeredAt);
-  const n = answered.length;
-  if (!n) return { count: 0, overallScore: 0, dimensions: zeroDimensions() };
-  let scoreSum = 0;
-  const dimSums = zeroDimensions();
-  for (const q of answered) {
-    const ev = q.evaluation && typeof q.evaluation === 'object' ? q.evaluation : {};
-    const score = clampNum(ev.score, 0, 100, 0);
-    scoreSum += score;
-    for (const k of DIMENSION_KEYS) {
-      const raw = ev.dimensions && typeof ev.dimensions === 'object' ? ev.dimensions[k] : undefined;
-      dimSums[k] += clampNum(raw, 0, 100, score);
-    }
-  }
-  const dimensions = {};
-  for (const k of DIMENSION_KEYS) dimensions[k] = Math.round(dimSums[k] / n);
-  return { count: n, overallScore: Math.round(scoreSum / n), dimensions };
+  // P0：仅聚合 status==='scored'（旧 evaluation 无 status 按 scored）；无 scored 时分数为 null
+  const { completion, performance } = aggregateQuestionsP0(questions);
+  return {
+    count: completion.scored,
+    scoredCount: completion.scored,
+    overallScore: performance.overallScore,
+    dimensions: performance.dimensions,
+  };
 }
 
 function uniqStrings(list, limit = 5) {
@@ -779,54 +716,8 @@ export async function buildReport({
   style = 'standard',
   questions = [],
 } = {}) {
-  const normalizedStyle = normalizeStyle(style);
-  const answered = arr(questions).filter((q) => q && q.answeredAt);
-  const agg = aggregateQuestions(answered);
-  const local = buildLocalReportParts(answered);
-  const payload = {
-    job: summarizeJob(job),
-    resume: summarizeResume(resume),
-    style: normalizedStyle,
-    questions: answered.map((q) => ({
-      id: q.id,
-      index: q.index,
-      text: str(q.text),
-      kind: q.kind,
-      answer: truncate(str(q.answer), 600),
-      evaluation: q.evaluation || null,
-    })),
-  };
-  let rawReport = {};
-  if (answered.length) {
-    try {
-      const { system, user } = buildReportPrompts(payload);
-      const res = await ai.chat({ task: 'interview.report', payload, system, user, json: true });
-      rawReport = res && typeof res === 'object' && res.report ? res.report : res && typeof res === 'object' ? res : {};
-    } catch {
-      rawReport = {};
-    }
-  }
-  const aiStrengths = uniqStrings(rawReport.strengths, 5);
-  const aiWeaknesses = uniqStrings(rawReport.weaknesses, 5);
-  const aiSuggestions = uniqStrings(rawReport.suggestions, 5);
-  const aiNextPractice = uniqStrings(rawReport.nextPractice, 4);
-
-  const strengths = uniqStrings([...aiStrengths, ...local.strengths], 5);
-  const weaknesses = uniqStrings([...aiWeaknesses, ...local.weaknesses], 5);
-  const suggestions = uniqStrings([...aiSuggestions, ...local.suggestions], 5);
-  let nextPractice = uniqStrings([...aiNextPractice, ...local.nextPractice], 4);
-  if (nextPractice.length < 2) nextPractice = uniqStrings([...nextPractice, ...local.nextPractice], 4);
-  const summary = str(rawReport.summary) || local.summary;
-
-  return {
-    overallScore: agg.overallScore,
-    dimensions: agg.dimensions,
-    summary,
-    strengths: strengths.length ? strengths : local.strengths,
-    weaknesses: weaknesses.length ? weaknesses : local.weaknesses,
-    suggestions: suggestions.length ? suggestions : local.suggestions,
-    nextPractice: nextPractice.length >= 2 ? nextPractice : local.nextPractice,
-  };
+  // P0：完成度/表现分离、只聚合 scored、逐题证据定位、旧报告兼容
+  return buildReportP0({ ai, job, resume, style, questions });
 }
 
 // ---------------------------------------------------------------------------

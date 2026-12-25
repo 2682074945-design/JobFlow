@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>模拟面试 P0 报告预览（W2）</title>
+  <link rel="stylesheet" href="../../web/views/interview-p0-score.css">
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 48px;
+      background: #f3f4f6;
+      color: #111827;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    .preview-page { max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px; }
+    .preview-head h1 { margin: 0 0 6px; font-size: 22px; }
+    .preview-head p { margin: 0; color: #6b7280; font-size: 13px; }
+    .preview-section { min-width: 0; }
+    .preview-section > h2 { margin: 0 0 10px; font-size: 16px; color: #374151; }
+    .preview-card {
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      border-radius: 14px;
+      padding: 16px;
+      min-width: 0;
+    }
+    .preview-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; font-size: 12px; color: #4b5563; }
+    .preview-meta span { padding: 2px 8px; border-radius: 999px; background: #f3f4f6; }
+  </style>
+</head>
+<body>
+  <div class="preview-page">
+    <div class="preview-head">
+      <h1>模拟面试报告预览 · 两段式评分 + 可核对报告</h1>
+      <p>新版：完成度与表现分离、证据可回查、岗位要求覆盖单列；旧版：旧评分数据兼容并标注“旧版评分”。</p>
+    </div>
+    <section class="preview-section">
+      <h2>新版报告（p0-2）</h2>
+      <div class="preview-card">
+        <div class="preview-meta">
+          <span>模拟面试 · 云杉科技 AI 产品经理</span>
+          <span>真实模拟</span>
+          <span>出题依据：投递版简历 V3（本场锁定）</span>
+        </div>
+        <div id="new-report"></div>
+      </div>
+    </section>
+    <section class="preview-section">
+      <h2>旧版报告（无 version 字段，读取时标“旧版评分”）</h2>
+      <div class="preview-card">
+        <div class="preview-meta">
+          <span>模拟面试 · 星河科技 前端开发工程师</span>
+          <span>旧格式会话</span>
+        </div>
+        <div id="legacy-report"></div>
+      </div>
+    </section>
+  </div>
+  <script type="module">
+    import { renderReportBodyHtml } from '../../web/lib/interview-report-view.js';
+
+    const B_ANSWER = '我负责过一个 AI 客服项目，做了很多优化，效果很好，用户反馈也不错，领导很认可。具体技术细节我记不太清了，反正体验提升挺明显的。';
+    const C_ANSWER = '上份实习我负责 AI 客服知识库问答改版。原来每次全量检索 12 篇文档，Top1 命中率 58%；我先按高频问题分 5 类做意图识别，只召回 3 篇，并保留人工转接兜底；上线两周，Top1 命中率 58%→76%，人工转接率 31%→22%，日咨询约 2000 次；代价是长尾问题命中率降了约 3 个百分点，所以保留人工入口。';
+    const Q_TEXT = '请结合你做过的一个 AI 产品项目，讲清楚你发现了什么用户问题、怎么判断要不要用 AI、最后用什么指标验证效果，以及你的方案有什么代价或护栏。';
+
+    const newInterview = {
+      id: 'itv_preview_new',
+      title: '模拟面试 · 云杉科技 AI 产品经理',
+      style: 'standard',
+      round: '一面',
+      durationMin: 15,
+      status: 'completed',
+      mode: 'real',
+      evaluationVersion: 2,
+      resumeSnapshot: { name: '投递版简历 V3' },
+      questions: [
+        {
+          id: 'q1', index: 0, text: Q_TEXT, kind: 'technical', answer: '你好', answeredAt: '2026-12-25T01:00:00.000Z',
+          evaluation: {
+            status: 'invalid_answer', score: null, dimensions: null,
+            feedback: '未有效作答：仅包含寒暄或语气词，没有可评估的回答内容，本题不计分。面试中可先给出思路或可迁移经验。',
+            evidence: [], quote: null, coverage: [],
+            validity: { source: 'rule', invalid: true, reason: 'greeting', label: '寒暄/语气词' },
+          },
+        },
+        {
+          id: 'q2', index: 1, text: '请讲一个你主导的 AI 产品项目，说明你的动作、指标和取舍。', kind: 'resume', answer: B_ANSWER, answeredAt: '2026-12-25T01:02:00.000Z',
+          evaluation: {
+            status: 'scored', score: 42,
+            dimensions: { content: 48, structure: 40, evidence: 25, depth: 32, clarity: 55 },
+            feedback: '你提到「做了很多优化」「效果很好」，但没有说明具体优化了哪些环节、优化前后的基线和指标，也缺少你个人的关键动作与可验证结果。',
+            strengths: ['能正面回应项目经历', '表达了结果导向的意愿'],
+            improvements: ['补充具体动作：你具体改了哪些环节、如何取舍', '补充基线与结果指标，例如【请补充：真实指标】'],
+            improvedAnswer: '可以按“结论—背景—行动—结果—复盘”补充：请说清具体改了哪些环节、优化前后的基线和结果指标（例如【请补充：真实指标】）。',
+            evidence: [{ quote: '做了很多优化', start: 11, end: 17 }],
+            quote: { text: '做了很多优化', start: 11, end: 17 },
+            quotedPhrase: '做了很多优化',
+            coverage: [{ requirement: '可量化结果与基线', status: 'missing', quote: '' }],
+          },
+        },
+        {
+          id: 'q3', index: 2, text: Q_TEXT, kind: 'technical', answer: C_ANSWER, answeredAt: '2026-12-25T01:05:00.000Z',
+          evaluation: {
+            status: 'scored', score: 82,
+            dimensions: { content: 85, structure: 80, evidence: 88, depth: 78, clarity: 76 },
+            feedback: '回答引用了「Top1 命中率 58%→76%」「人工转接率 31%→22%」等具体证据，清楚交代了动作、基线、结果与代价；建议补充 76% 的样本口径与个人贡献边界。',
+            strengths: ['用基线与结果指标说明效果', '主动说明代价与人工兜底'],
+            improvements: ['补充统计口径与样本量', '明确个人负责的环节与团队分工'],
+            improvedAnswer: '可保留你已有的数字：原来全量检索 12 篇文档、Top1 命中率 58%；你按 5 类意图识别只召回 3 篇，上线两周 Top1 命中率 58%→76%、人工转接率 31%→22%，日咨询约 2000 次；代价是长尾命中率下降约 3 个百分点。',
+            evidence: [
+              { quote: 'Top1 命中率 58%→76%', start: C_ANSWER.indexOf('Top1 命中率 58%→76%'), end: C_ANSWER.indexOf('Top1 命中率 58%→76%') + 'Top1 命中率 58%→76%'.length },
+              { quote: '人工转接率 31%→22%', start: C_ANSWER.indexOf('人工转接率 31%→22%'), end: C_ANSWER.indexOf('人工转接率 31%→22%') + '人工转接率 31%→22%'.length },
+            ],
+            quote: { text: 'Top1 命中率 58%→76%', start: C_ANSWER.indexOf('Top1 命中率 58%→76%'), end: C_ANSWER.indexOf('Top1 命中率 58%→76%') + 'Top1 命中率 58%→76%'.length },
+            quotedPhrase: 'Top1 命中率 58%→76%',
+            coverage: [
+              { requirement: '指标验证效果', status: 'covered', quote: 'Top1 命中率 58%→76%' },
+              { requirement: '代价与护栏', status: 'covered', quote: '保留人工转接兜底' },
+            ],
+          },
+        },
+        {
+          id: 'q4', index: 3, text: '如果研发资源减半，你会如何调整这个方案？', kind: 'behavior', answer: '我会优先保留人工兜底，并分阶段灰度上线。【P0:缺分】', answeredAt: '2026-12-25T01:08:00.000Z',
+          evaluation: {
+            status: 'scoring_failed', score: null, dimensions: null, retryable: true,
+            feedback: '本题已作答，未评分（待评价），可重试评分。',
+            evidence: [], quote: null, coverage: [],
+            meta: { source: 'mock', errorCode: 'EVALUATION_FIELD_MISSING:score', errors: ['EVALUATION_FIELD_MISSING:score'] },
+          },
+        },
+        { id: 'q5', index: 4, text: '请用一句话总结你的核心优势。', kind: 'job', answer: '', answeredAt: null, evaluation: null },
+      ],
+      report: {
+        version: 'p0-2', legacy: false,
+        overallScore: 62,
+        dimensions: { content: 66, structure: 60, evidence: 56, depth: 55, clarity: 66 },
+        completion: { total: 5, planned: 5, answered: 4, valid: 3, scored: 2, invalid: 1, skipped: 0, pending: 1, notAssessed: 0, completionRate: 80 },
+        performance: { scoredCount: 2, overallScore: 62, dimensions: { content: 66, structure: 60, evidence: 56, depth: 55, clarity: 66 }, excludedCount: 2, basis: 'scored_only' },
+        coverage: [
+          { requirement: '指标验证效果', status: 'covered', evidenceRefs: [{ questionId: 'q3', quote: 'Top1 命中率 58%→76%', start: C_ANSWER.indexOf('Top1 命中率 58%→76%'), end: C_ANSWER.indexOf('Top1 命中率 58%→76%') + 'Top1 命中率 58%→76%'.length }] },
+          { requirement: '代价与护栏', status: 'covered', evidenceRefs: [{ questionId: 'q3', quote: '保留人工转接兜底', start: C_ANSWER.indexOf('保留人工转接兜底'), end: C_ANSWER.indexOf('保留人工转接兜底') + '保留人工转接兜底'.length }] },
+          { requirement: '可量化结果与基线', status: 'partial', evidenceRefs: [] },
+        ],
+        summary: '本次模拟面试共作答 4 题，其中有效且已评分 2 题（另有 2 题不计入表现分），综合得分 62 分。内容相关性表现相对突出（66 分），思考深度还有提升空间（55 分）。建议优先复练空泛回答题，并重评待评价题目。',
+        strengths: ['「请讲一个你主导的 AI 产品项目」：能正面回应项目经历', '「请结合你做过的一个 AI 产品项目」：用基线与结果指标说明效果'],
+        weaknesses: ['「请讲一个你主导的 AI 产品项目」（42 分）：缺少可量化结果与基线', '有 1 题未有效作答、1 题待评价，未计入表现分'],
+        suggestions: ['用 STAR 结构组织回答：先给结论，再讲背景、你的行动和量化结果。', '为每个项目准备 1-2 个可量化的结果数据，并说明统计口径。', '重评待评价题目后再查看完整表现。'],
+        nextPractice: ['请讲一个你主导的 AI 产品项目，说明你的动作、指标和取舍。', Q_TEXT],
+        reverseSummary: { count: 1, intents: { growth: 1 } },
+      },
+    };
+
+    const legacyReport = {
+      overallScore: 73,
+      dimensions: { content: 74, structure: 71, evidence: 70, depth: 72, clarity: 78 },
+      summary: '本次模拟面试共作答 2 题，综合得分 73 分。表达清晰度表现相对突出（78 分），数据与证据还有提升空间（70 分）。',
+      strengths: ['「请做自我介绍」：表达清晰', '「请讲讲性能优化项目」：数据支撑充分'],
+      weaknesses: ['「请做自我介绍」（66 分）：缺少与岗位的关联'],
+      suggestions: ['用 STAR 结构组织回答', '补充量化结果与统计口径'],
+      nextPractice: ['请做自我介绍', '请讲讲性能优化项目'],
+    };
+    const legacyInterview = {
+      id: 'itv_preview_legacy',
+      title: '模拟面试 · 星河科技 前端开发工程师',
+      style: 'standard', round: '一面', durationMin: 15, status: 'completed',
+      questions: [
+        {
+          id: 'lq1', index: 0, text: '请做自我介绍', kind: 'opening',
+          answer: '我是测试候选人，有三年 Web 前端开发经验。', answeredAt: '2026-12-20T01:00:00.000Z',
+          evaluation: {
+            score: 66,
+            dimensions: { content: 68, structure: 64, evidence: 62, depth: 65, clarity: 72 },
+            feedback: '回答较简短，缺少量化结果。', strengths: ['能够正面回应问题'],
+            improvements: ['补充量化结果', '用 STAR 结构展开'], improvedAnswer: '按 STAR 结构展开。', quotedPhrase: '我是测试候选人',
+          },
+        },
+        {
+          id: 'lq2', index: 1, text: '请讲讲性能优化项目', kind: 'technical',
+          answer: '我主导了首屏优化，耗时降低 40%。', answeredAt: '2026-12-20T01:02:00.000Z',
+          evaluation: {
+            score: 80,
+            dimensions: { content: 80, structure: 78, evidence: 78, depth: 78, clarity: 84 },
+            feedback: '能结合数据说明优化效果，逻辑清晰。', strengths: ['数据支撑充分'],
+            improvements: ['补充个人贡献'], improvedAnswer: '继续保持。', quotedPhrase: '我主导了首屏优化',
+          },
+        },
+      ],
+      report: legacyReport,
+    };
+
+    document.getElementById('new-report').innerHTML = renderReportBodyHtml({ interview: newInterview });
+    document.getElementById('legacy-report').innerHTML = renderReportBodyHtml({ interview: legacyInterview });
+  </script>
+</body>
+</html>

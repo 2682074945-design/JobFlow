@@ -209,6 +209,67 @@ textarea { resize: vertical; line-height: 1.55; min-height: 120px; }
   line-height: 1.55;
 }
 
+.jd-quality {
+  margin: 4px 0 0;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid #f3dfb8;
+  background: #fff3dc;
+  color: #9a5c12;
+  font-size: 11px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.jd-quality[data-state="error"] { border-color: #f3cccc; background: #fdecec; color: #b53b3b; }
+.jd-quality[data-state="ok"] { border-color: #cfeee0; background: #eefaf4; color: #24724f; }
+
+.api-status {
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid #f5e2d6;
+  background: #fff8f3;
+  color: #7a5b4d;
+}
+.api-status[data-mode="live"] { border-color: #cfeee0; background: #f1fbf6; color: #24724f; }
+.api-status[data-mode="mock"] { border-color: #f3dfb8; background: #fffaf0; color: #9a5c12; }
+
+.greeting-card {
+  background: #fffdf9;
+  border-color: #f5dfd2;
+}
+.greeting-job-label {
+  margin: 8px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  color: #4a3a32;
+  overflow-wrap: anywhere;
+}
+.greeting-text {
+  margin: 8px 0 0;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #f5e2d6;
+  border-left: 3px solid var(--c-primary);
+  background: #fffaf6;
+  color: var(--c-text);
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.greeting-tips {
+  margin: 8px 0 0;
+  padding: 8px 10px 8px 24px;
+  border-radius: 10px;
+  background: #fff6f0;
+  border: 1px solid #f7e6dc;
+  color: #705f57;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.greeting-tips li { margin: 2px 0; overflow-wrap: anywhere; }
+.greeting-mode-note { margin-top: 6px; font-size: 10.5px; }
+
 .actions { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 8px; }
 
 .saved-result {
@@ -256,6 +317,19 @@ textarea { resize: vertical; line-height: 1.55; min-height: 120px; }
   gap: 6px;
 }
 .recent-list li { margin: 0; }
+.recent-job-row { display: flex; gap: 6px; align-items: stretch; }
+.recent-job-row .recent-job { flex: 1 1 auto; min-width: 0; }
+.recent-job-greeting {
+  flex: none;
+  padding: 6px 9px;
+  border-radius: 10px;
+  border: 1px solid #f5d9c9;
+  background: #fff0e8;
+  color: #b8481c;
+  font-size: 11px;
+  font-weight: 650;
+}
+.recent-job-greeting:hover:not(:disabled) { background: #ffe1d1; }
 .recent-job {
   display: flex;
   align-items: center;

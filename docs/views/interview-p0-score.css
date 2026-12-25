@@ -1,0 +1,430 @@
+/* 模拟面试 P0 · 可核对报告样式（W2）。375 宽度无横向溢出。 */
+.report-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.report-body *,
+.report-body *::before,
+.report-body *::after {
+  box-sizing: border-box;
+}
+
+.report-block {
+  min-width: 0;
+  max-width: 100%;
+  padding: 14px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.report-block-title {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+.report-muted {
+  margin: 0;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.report-legacy-notice {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #9a3412;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* 完成度 */
+.report-completion-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.report-completion-cell {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.report-completion-label {
+  font-size: 12px;
+  color: #6b7280;
+  line-height: 1.3;
+}
+
+.report-completion-value {
+  font-size: 15px;
+  color: #111827;
+  line-height: 1.3;
+}
+
+/* 表现 */
+.report-score {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.report-score strong {
+  font-size: 34px;
+  line-height: 1;
+  color: #1d4ed8;
+}
+
+.report-score span {
+  font-size: 12px;
+  color: #6b7280;
+}
+
+.report-score-empty {
+  padding: 12px;
+  border-radius: 10px;
+  background: #f3f4f6;
+  color: #4b5563;
+  font-size: 14px;
+  margin-bottom: 10px;
+}
+
+.report-dim-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-dim-row {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #374151;
+}
+
+.report-dim-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.report-dim-track {
+  display: block;
+  height: 8px;
+  border-radius: 999px;
+  background: #e5e7eb;
+  overflow: hidden;
+}
+
+.report-dim-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #60a5fa, #2563eb);
+}
+
+.report-dim-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 岗位要求覆盖 */
+.report-coverage-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.report-coverage-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.report-coverage-req {
+  font-weight: 600;
+  color: #1f2937;
+  min-width: 0;
+}
+
+.report-coverage-status {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #e5e7eb;
+  color: #374151;
+}
+
+.report-coverage-covered .report-coverage-status {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.report-coverage-partial .report-coverage-status {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.report-coverage-missing .report-coverage-status {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.report-coverage-refs {
+  color: #4b5563;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 报告文字区块 */
+.report-summary {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.report-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.report-list-block {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.report-bullets {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #374151;
+}
+
+.report-bullets li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* 逐题记录 */
+.report-per-question {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.report-question-item {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.report-q-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.report-q-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.report-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.report-badge-muted {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
+.report-badge-warn {
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.report-status-scored {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.report-status-invalid_answer,
+.report-status-skipped {
+  background: #f3f4f6;
+  color: #4b5563;
+}
+
+.report-status-scoring_failed {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.report-status-not_assessed {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.report-q-score {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1d4ed8;
+  white-space: nowrap;
+}
+
+.report-q-score-empty {
+  font-weight: 500;
+  color: #92400e;
+  white-space: normal;
+  text-align: right;
+}
+
+.report-q-text,
+.report-answer-excerpt {
+  font-size: 13px;
+  line-height: 1.6;
+  color: #1f2937;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.report-q-label {
+  color: #6b7280;
+  font-size: 12px;
+}
+
+.report-evidence-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.report-evidence-btn {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.report-evidence-btn:hover {
+  background: #dbeafe;
+}
+
+.report-feedback {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #374151;
+}
+
+.report-q-lists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.report-mini-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #4b5563;
+}
+
+.report-improved {
+  border-top: 1px dashed #e5e7eb;
+  padding-top: 8px;
+  font-size: 12px;
+  color: #374151;
+}
+
+.report-improved summary {
+  cursor: pointer;
+  color: #1d4ed8;
+}
+
+.report-improved-body {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.report-empty {
+  padding: 16px;
+  color: #6b7280;
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .report-completion-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .report-lists,
+  .report-q-lists {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .report-dim-row {
+    grid-template-columns: 76px minmax(0, 1fr) 28px;
+  }
+  .report-score strong {
+    font-size: 28px;
+  }
+}

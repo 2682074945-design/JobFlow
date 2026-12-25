@@ -1,0 +1,303 @@
+{
+  "fixtureId": "long-resume-v1",
+  "sanitized": true,
+  "description": "长简历脱敏 fixture：用于压缩、分页检测、精简后不截断与 PDF 多页超链接验收。",
+  "profile": {
+    "basic": {
+      "name": "林知夏",
+      "title": "AI 产品经理",
+      "email": "lin.zhixia@example.com",
+      "phone": "13800000000",
+      "location": "杭州",
+      "summary": "[[h:个人优势]]5 年 AI 产品经验，擅长需求分析与用户研究。\n推动需求落地，主导 3 次版本迭代并沉淀评测规则。\n熟悉 Prompt 工程与数据分析，能推动需求落地并复盘效果。",
+      "photo": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAUCAIAAAALACogAAAAGElEQVR4nGN48eEXSYhhVMOohlENg1kDAMOFhq46UsvIAAAAAElFTkSuQmCC"
+    },
+    "layout": {
+      "fontSize": 10,
+      "lineHeight": 1.35,
+      "marginMm": 10,
+      "spacing": 1
+    },
+    "customFields": [
+      {
+        "label": "政治面貌",
+        "value": "共青团员"
+      },
+      {
+        "label": "期望城市",
+        "value": "杭州"
+      }
+    ],
+    "skills": [
+      "需求分析",
+      "用户研究",
+      "Prompt 工程",
+      "数据分析",
+      "SQL"
+    ],
+    "skillLines": [
+      {
+        "label": "产品与协作",
+        "content": "需求分析、用户研究、Figma"
+      },
+      {
+        "label": "数据与 AI",
+        "content": "Prompt 工程、数据分析、SQL"
+      }
+    ],
+    "items": [
+      {
+        "id": "exp_long_1",
+        "type": "experience",
+        "title": "高级 AI 产品经理",
+        "org": "星河示例科技有限公司",
+        "role": "高级 AI 产品经理",
+        "start": "2023.01",
+        "end": "至今",
+        "bullets": [
+          "[[h:需求与评测]]负责需求调研与访谈，累计访谈 24 位用户与 8 位业务同事，梳理 12 条高频痛点并形成需求清单。",
+          "输出 PRD 与原型，推动 4 个迭代版本上线，核心流程完成率从 61% 提升到 82%。",
+          "[[bu:核心成果]]推动需求落地，建立覆盖 6 类场景的评测集，人工复核耗时从 5 分钟降到 90 秒。",
+          "协同设计、研发与运营推进上线，组织 3 次灰度验证并沉淀复盘文档。",
+          "搭建周度数据看板，跟踪 12 项指标，针对异常波动输出 5 份分析报告。",
+          "整理用户反馈与客服工单，沉淀 18 条常见问题与标准回复模板。",
+          "负责项目排期与风险跟踪，识别并关闭 7 项上线风险，保证版本按期交付。",
+          "参与新人带教与内部分享，输出 2 份操作手册并完成 3 次培训。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "exp_long_2",
+        "type": "experience",
+        "title": "产品经理",
+        "org": "云帆示例网络有限公司",
+        "role": "产品经理",
+        "start": "2021.06",
+        "end": "2022.12",
+        "bullets": [
+          "[[h:增长与转化]]负责需求调研与访谈，累计访谈 24 位用户与 8 位业务同事，梳理 12 条高频痛点并形成需求清单。",
+          "输出 PRD 与原型，推动 4 个迭代版本上线，核心流程完成率从 61% 提升到 82%。",
+          "推动需求落地，建立覆盖 6 类场景的评测集，人工复核耗时从 5 分钟降到 90 秒。",
+          "协同设计、研发与运营推进上线，组织 3 次灰度验证并沉淀复盘文档。",
+          "搭建周度数据看板，跟踪 12 项指标，针对异常波动输出 5 份分析报告。",
+          "整理用户反馈与客服工单，沉淀 18 条常见问题与标准回复模板。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "proj_long_1",
+        "type": "project",
+        "title": "小满模拟面试助手",
+        "org": "个人项目",
+        "role": "项目负责人",
+        "start": "2023.09",
+        "end": "2023.12",
+        "bullets": [
+          "设计 6 类面试题型与五维评分报告，邀请 15 位同学试用，报告生成成功率达到 96%。",
+          "整理 40 份模拟作答样本，建立评分校准表并迭代 3 轮提示词。",
+          "推动需求落地，补充 12 个追问场景与 4 类异常回答处理。",
+          "输出使用说明与反馈问卷，收集 22 条改进建议并按优先级排期。",
+          "实现本地数据持久化与导出，保证刷新后历史记录可恢复。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "proj_long_2",
+        "type": "project",
+        "title": "校园活动数据看板",
+        "org": "课程实践项目",
+        "role": "数据分析",
+        "start": "2022.03",
+        "end": "2022.06",
+        "bullets": [
+          "整理 3 个学院的匿名活动数据，输出 2 份可视化复盘报告。",
+          "设计 8 个指标口径并校验数据一致性，修复 5 处统计偏差。",
+          "使用 SQL 完成数据清洗与聚合，生成 4 类图表与周报。",
+          "在课程答辩中展示分析结论，获得小组评分 92 分。",
+          "补充数据字典与字段说明，标注 6 项口径限制与已知缺口。",
+          "整理 12 个常见查询案例并写成可复用 SQL 片段。",
+          "核对图表与原始数据的一致性，修正 4 处标签与排序问题。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "exp_long_3",
+        "type": "experience",
+        "title": "产品运营实习生",
+        "org": "北辰示例文化有限公司",
+        "role": "产品运营实习生",
+        "start": "2020.07",
+        "end": "2020.12",
+        "bullets": [
+          "负责活动报名与用户通知，累计触达 1200 名参与者。",
+          "整理活动复盘数据，输出 6 份周报与 2 份结项报告。",
+          "维护内容排期表，协同 4 位同事按时完成 18 篇内容发布。",
+          "收集用户反馈并归类为 5 类问题，推动页面文案调整。",
+          "维护活动排期与物料清单，跟进 6 个渠道的内容发布与数据回收。",
+          "整理用户分层名单与触达文案，完成 4 轮站内通知与反馈收集。",
+          "汇总活动转化数据并标注异常原因，输出 3 份复盘纪要。",
+          "协同设计与研发修复 9 个体验问题，补充 12 条验收检查项。",
+          "维护帮助中心文档，更新 14 篇操作说明并校验链接有效性。",
+          "参与周会纪要整理与任务跟踪，推动 18 项待办按期关闭。"
+        ],
+        "tags": []
+      },
+      {
+        "id": "edu_long",
+        "type": "education",
+        "title": "信息管理与信息系统",
+        "org": "江州大学",
+        "role": "本科",
+        "start": "2017.09",
+        "end": "2021.06",
+        "bullets": [
+          "主修数据库原理、统计学与信息系统分析，GPA 3.7/4.0。",
+          "完成课程项目 6 个，涵盖数据清洗、可视化与需求分析。",
+          "参与数据兴趣小组，完成 4 次主题分享与 2 次数据清洗实践。"
+        ],
+        "tags": []
+      }
+    ],
+    "sectionOrder": [
+      "summary",
+      "experience",
+      "project",
+      "education",
+      "skills",
+      "sec_long"
+    ],
+    "sectionTitles": {
+      "summary": "个人优势",
+      "experience": "工作经历",
+      "project": "项目经历",
+      "education": "教育经历",
+      "skills": "专业技能"
+    },
+    "customSections": [
+      {
+        "id": "sec_long",
+        "title": "校园经历",
+        "kind": "lines",
+        "lines": [
+          "[[b:校学生会]]组织 3 场校园活动，覆盖 200 余名同学，负责流程设计与现场协调。",
+          "参与数据兴趣小组，完成 4 次主题分享与 2 次数据清洗实践。",
+          "担任班级学习委员，整理课程资料并组织 5 次复习交流。"
+        ],
+        "items": []
+      }
+    ],
+    "links": [
+      {
+        "id": "lnk_gh",
+        "type": "github",
+        "label": "GitHub",
+        "url": "https://github.com/example-org/interview-assistant-demo",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_demo",
+        "type": "demo",
+        "label": "在线演示",
+        "url": "https://demo.example.com/interview-assistant?from=resume&scene=preview",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_portfolio",
+        "type": "portfolio",
+        "label": "作品集",
+        "url": "https://portfolio.example.com/linzhixia/interview-assistant",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_custom",
+        "type": "custom",
+        "label": "案例复盘",
+        "url": "https://docs.example.com/interview-assistant-case",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_campus_demo",
+        "type": "demo",
+        "label": "演示",
+        "url": "https://demo.example.com/campus-dashboard",
+        "projectTitle": "校园活动数据看板",
+        "itemId": "proj_long_2"
+      }
+    ]
+  },
+  "expectations": {
+    "initialPagesMin": 2,
+    "initialPagesMax": 4,
+    "compression": {
+      "targetReductionRatioMin": 0.15,
+      "afterPagesMax": 2,
+      "preserveAllItemTitlesAndDates": true,
+      "preserveLocksExactly": true,
+      "preserveLinksExactly": true,
+      "preservePhotoAndLayout": true,
+      "noSilentTruncation": true
+    },
+    "lockTargets": [
+      {
+        "id": "lock_long_sel",
+        "kind": "selection",
+        "itemId": "exp_long_1",
+        "bulletIndex": 0,
+        "text": "累计访谈 24 位用户与 8 位业务同事",
+        "purpose": "压缩后该片段必须逐字保留。"
+      },
+      {
+        "id": "lock_long_item",
+        "kind": "item",
+        "itemId": "proj_long_1",
+        "purpose": "压缩不得删改项目标题、时间、要点与 4 个作品链接。"
+      }
+    ],
+    "links": [
+      {
+        "id": "lnk_gh",
+        "type": "github",
+        "label": "GitHub",
+        "url": "https://github.com/example-org/interview-assistant-demo",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_demo",
+        "type": "demo",
+        "label": "在线演示",
+        "url": "https://demo.example.com/interview-assistant?from=resume&scene=preview",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_portfolio",
+        "type": "portfolio",
+        "label": "作品集",
+        "url": "https://portfolio.example.com/linzhixia/interview-assistant",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_custom",
+        "type": "custom",
+        "label": "案例复盘",
+        "url": "https://docs.example.com/interview-assistant-case",
+        "projectTitle": "小满模拟面试助手",
+        "itemId": "proj_long_1"
+      },
+      {
+        "id": "lnk_campus_demo",
+        "type": "demo",
+        "label": "演示",
+        "url": "https://demo.example.com/campus-dashboard",
+        "projectTitle": "校园活动数据看板",
+        "itemId": "proj_long_2"
+      }
+    ]
+  }
+}

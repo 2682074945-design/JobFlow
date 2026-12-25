@@ -82,7 +82,7 @@ function buildRecentActivity(state) {
   for (const r of state.resumes || []) {
     acts.push({ at: r.updatedAt || r.createdAt, icon: 'resume', text: `更新简历版本「${r.name || '未命名简历'}」` });
   }
-  for (const it of state.interviews || []) {
+  for (const it of (state.interviews || []).filter((x) => x && x.mode !== 'practice')) {
     if (it.status === 'completed') {
       acts.push({ at: it.endedAt || it.startedAt, icon: 'interview', text: `完成模拟面试「${truncate(it.title || '模拟面试', 24)}」${it.report ? `（${it.report.overallScore} 分）` : ''}` });
     } else {
@@ -122,6 +122,40 @@ export default {
     const interviews = state.interviews || [];
     const reviews = state.reviews || [];
     const resumes = state.resumes || [];
+    const realInterviews = interviews.filter((i) => i && i.mode !== 'practice');
+    const practiceInterviews = interviews.filter((i) => i && i.mode === 'practice');
+
+    function interviewEntryHref({ jobId = '', applicationId = '', mode = '' } = {}) {
+      const params = new URLSearchParams();
+      if (jobId) params.set('jobId', String(jobId));
+      if (applicationId) params.set('applicationId', String(applicationId));
+      if (mode) params.set('mode', String(mode));
+      params.set('from', 'dashboard');
+      return `#/interview?${params.toString()}`;
+    }
+
+    const sortedJobs = jobs.slice().sort((a, b) =>
+      String(b.createdAt || b.updatedAt || '').localeCompare(String(a.createdAt || a.updatedAt || ''))
+    );
+    const interviewingApp =
+      apps
+        .filter((a) => a && a.stage === 'interviewing')
+        .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))[0] || null;
+    const latestApp =
+      apps
+        .slice()
+        .sort((a, b) => String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || '')))[0] || null;
+    const primaryJobId =
+      (interviewingApp && interviewingApp.jobId) || (latestApp && latestApp.jobId) || (sortedJobs[0] && sortedJobs[0].id) || '';
+    const primaryApp =
+      interviewingApp ||
+      (latestApp && latestApp.jobId === primaryJobId ? latestApp : null) ||
+      apps.find((a) => a && a.jobId === primaryJobId) ||
+      null;
+    const primaryInterviewHref = interviewEntryHref({
+      jobId: primaryJobId,
+      applicationId: primaryApp ? primaryApp.id : '',
+    });
 
     const now = new Date();
     const greeting = greetingByHour(now.getHours());
@@ -179,7 +213,8 @@ export default {
           tag: '待准备',
           text: `准备面试：${title}`,
           hint: '先做一次模拟面试，再复盘真实面试',
-          href: '#/interview',
+          href: interviewEntryHref({ jobId: job.id, applicationId: app.id }),
+          testid: 'dashboard-interview-entry-interview',
         });
       }
     }
@@ -192,28 +227,37 @@ export default {
         tag: '待准备',
         text: `准备「${it.round}」：${label}`,
         hint: it.at ? fmtDateTime(it.at) : '面试时间待定',
-        href: '#/applications',
+        href: interviewEntryHref({
+          jobId: (it.job && it.job.id) || (it.app && it.app.jobId) || '',
+          applicationId: (it.app && it.app.id) || '',
+        }),
+        testid: 'dashboard-interview-entry-upcoming',
       });
     }
 
-    const completedInterviews = interviews.filter((i) => i.status === 'completed');
+    const completedInterviews = realInterviews.filter((i) => i.status === 'completed');
+    const practiceCompleted = practiceInterviews.filter((i) => i.status === 'completed');
     if (!completedInterviews.length) {
       todos.push({
         icon: icons.interview,
         tag: '待练习',
         text: '完成第一次模拟面试',
         hint: '约 15 分钟，结束后自动生成报告',
-        href: '#/interview',
+        href: primaryInterviewHref,
+        testid: 'dashboard-interview-entry-first',
       });
     } else {
       const latest = completedInterviews.slice().sort((a, b) => String(b.endedAt || b.startedAt).localeCompare(String(a.endedAt || a.startedAt)))[0];
       const nextPractice = latest.report && Array.isArray(latest.report.nextPractice) ? latest.report.nextPractice[0] : '';
       todos.push({
         icon: icons.sparkles,
-        tag: '待练练习',
+        tag: '待练习',
         text: nextPractice ? `练习薄弱项：${truncate(nextPractice, 30)}` : '根据最近一次面试报告再练一次',
         hint: latest.report ? `最近一次综合得分 ${latest.report.overallScore} 分` : '查看模拟面试报告',
-        href: '#/interview',
+        href: latest && latest.id
+          ? `#/interview?id=${encodeURIComponent(latest.id)}${latest.jobId ? `&jobId=${encodeURIComponent(latest.jobId)}` : ''}&from=dashboard`
+          : primaryInterviewHref,
+        testid: 'dashboard-interview-entry-latest',
       });
     }
     if (!reviews.length) {
@@ -231,7 +275,7 @@ export default {
     const todosHtml = shownTodos.length
       ? `<ul class="todo-list">${shownTodos.map((t) => `
           <li class="todo-item">
-            <a class="todo-link" href="${t.href}">
+            <a class="todo-link" href="${t.href}"${t.testid ? ` data-testid="${t.testid}"` : ''}>
               <span class="todo-icon" aria-hidden="true">${t.icon}</span>
               <span class="todo-main">
                 <span class="todo-text">${escapeHtml(t.text)}</span>
@@ -270,7 +314,10 @@ export default {
                 ${it.note ? `<span class="muted">${escapeHtml(it.note)}</span>` : ''}
               </span>
             </div>
-            <a class="btn btn-ghost btn-sm" href="#/applications">查看投递 ${icons.arrowRight}</a>
+            <div class="row">
+              <a class="btn btn-ghost btn-sm" href="${escapeHtml(interviewEntryHref({ jobId: (job && job.id) || it.app.jobId || '', applicationId: it.app.id || '' }))}" data-testid="dashboard-interview-entry-upcoming-card">准备面试</a>
+              <a class="btn btn-ghost btn-sm" href="#/applications">查看投递 ${icons.arrowRight}</a>
+            </div>
           </li>`;
       }).join('')}</ul>`
       : `<div class="empty">
@@ -345,7 +392,7 @@ export default {
               <p>粘贴 JD 解析关键词，查看匹配度分析</p>
               <span class="step-go">去岗位中心 ${icons.arrowRight}</span>
             </a>
-            <a class="onboarding-step" href="#/interview">
+            <a class="onboarding-step" href="${escapeHtml(primaryInterviewHref)}" data-testid="dashboard-interview-entry-onboarding">
               <span class="step-no">3</span>
               <strong>开始练习</strong>
               <p>来一场模拟面试，结束后获得逐题点评与报告</p>
@@ -355,13 +402,17 @@ export default {
         </section>`
       : '';
 
+    const practiceStatHtml = practiceInterviews.length
+      ? statCard({ testid: 'stat-practice', label: '专项练习', value: practiceInterviews.length, sub: `已完成 ${practiceCompleted.length} 次 · 不计入真实进度`, tone: 'amber', icon: icons.sparkles, href: interviewEntryHref({ mode: 'practice' }) })
+      : '';
     const statsHtml = `
       <section class="stat-grid" aria-label="求职数据概览">
         ${statCard({ testid: 'stat-saved', label: '收藏岗位', value: statSaved, sub: `高优先级 ${highPriority} 个 · 当前有效`, tone: 'peach', icon: icons.jobs, href: '#/jobs' })}
-        ${statCard({ testid: 'stat-contacted', label: '已沟通（累计）', value: statContacted, sub: `当前已沟通 ${currentOf('contacted')} 个 · 累计口径`, tone: 'amber', icon: icons.send, href: '#/applications' })}
-        ${statCard({ testid: 'stat-sent', label: '已发简历（累计）', value: statSent, sub: `当前已发简历 ${currentOf('resume_sent')} 个 · 累计口径`, tone: 'blue', icon: icons.resume, href: '#/applications' })}
-        ${statCard({ testid: 'stat-interview', label: '面试邀请（累计）', value: statInterview, sub: `当前面试中 ${currentOf('interviewing')} 个 · 累计口径`, tone: 'purple', icon: icons.interview, href: '#/applications' })}
-        ${statCard({ testid: 'stat-offer', label: 'Offer（累计）', value: statOffer, sub: `当前 Offer ${currentOf('offer')} 个 · 累计口径`, tone: 'green', icon: icons.target, href: '#/analytics' })}
+        ${statCard({ testid: 'stat-contacted', label: '已沟通（累计）', value: statContacted, sub: `当前已沟通 ${currentOf('contacted')} 个`, tone: 'amber', icon: icons.send, href: '#/applications' })}
+        ${statCard({ testid: 'stat-sent', label: '已发简历（累计）', value: statSent, sub: `当前已发简历 ${currentOf('resume_sent')} 个`, tone: 'blue', icon: icons.resume, href: '#/applications' })}
+        ${statCard({ testid: 'stat-interview', label: '面试邀请（累计）', value: statInterview, sub: `当前面试中 ${currentOf('interviewing')} 个`, tone: 'purple', icon: icons.interview, href: '#/applications' })}
+        ${statCard({ testid: 'stat-offer', label: 'Offer（累计）', value: statOffer, sub: `当前 Offer ${currentOf('offer')} 个`, tone: 'green', icon: icons.target, href: '#/analytics' })}
+        ${practiceStatHtml}
       </section>`;
 
     container.innerHTML = `
@@ -371,11 +422,11 @@ export default {
             <p class="hero-eyebrow">${escapeHtml(todayLabel(now))}</p>
             <h2 class="hero-title">${hello}</h2>
             <p class="hero-sub">${statSaved || apps.length || completedInterviews.length
-              ? `已收藏 ${statSaved} 个岗位 · 正在推进 ${apps.filter((a) => !['offer', 'rejected'].includes(a.stage)).length} 条投递 · 完成 ${completedInterviews.length} 次模拟面试`
+              ? `已收藏 ${statSaved} 个岗位 · 正在推进 ${apps.filter((a) => !['offer', 'rejected'].includes(a.stage)).length} 条投递 · 完成 ${completedInterviews.length} 次模拟面试${practiceCompleted.length ? ` · 专项练习 ${practiceCompleted.length} 次` : ''}`
               : '把简历、岗位、投递与面试练习放在一个工作台里，按节奏推进求职。'}</p>
           </div>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#/interview" data-testid="dashboard-practice-btn">${icons.play}<span>开始模拟面试</span></a>
+            <a class="btn btn-primary" href="${escapeHtml(primaryInterviewHref)}" data-testid="dashboard-practice-btn">${icons.play}<span>开始模拟面试</span></a>
             <a class="btn btn-ghost" href="#/resume">${icons.resume}<span>完善简历</span></a>
             <a class="btn btn-ghost" href="#/jobs">${icons.jobs}<span>添加岗位</span></a>
           </div>

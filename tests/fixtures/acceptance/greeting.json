@@ -1,0 +1,185 @@
+{
+  "fixtureId": "greeting-sanitized-v1",
+  "sanitized": true,
+  "description": "话术参考识别、模板保存/临时调整/手改另存/恢复默认、身份与经历来源、预览无写入与正式生成标记的脱敏 fixture。",
+  "referenceText": "您好，我是【姓名】，应聘贵司【岗位名称】。\n我曾在【公司名称】负责【项目名称】，熟悉【技能列表】。\n1. 期待与您进一步沟通，感谢您的时间！\n2. 如方便，我可以发送作品集与详细简历。\n\n—— 参考示例：我是张三，曾在某某旧公司担任旧岗位产品经理，联系电话 13900000000，现居北京。",
+  "recognitionExpectations": {
+    "fixedParts": [
+      "您好，我是",
+      "，应聘贵司",
+      "。",
+      "我曾在",
+      "负责",
+      "，熟悉",
+      "。",
+      "1. 期待与您进一步沟通，感谢您的时间！",
+      "2. 如方便，我可以发送作品集与详细简历。"
+    ],
+    "dynamicParts": [
+      "【姓名】",
+      "【岗位名称】",
+      "【公司名称】",
+      "【项目名称】",
+      "【技能列表】"
+    ],
+    "mustPreserve": {
+      "newlines": 4,
+      "numberedItems": [
+        "1.",
+        "2."
+      ],
+      "punctuation": [
+        "，",
+        "。",
+        "！",
+        "、"
+      ]
+    },
+    "mustStripOrNotCopy": [
+      "张三",
+      "某某旧公司",
+      "旧岗位",
+      "13900000000",
+      "北京",
+      "参考示例"
+    ]
+  },
+  "identity": {
+    "profile": {
+      "name": "林知夏",
+      "phone": "13800000000",
+      "email": "lin.zhixia@example.com",
+      "location": "杭州",
+      "title": "AI 产品经理"
+    },
+    "defaultRule": {
+      "writeCity": false,
+      "writeJobIntent": false,
+      "note": "未显式设置规则时，话术正文不写城市与求职意向；仅用经历库/所选简历中的经历事实。"
+    },
+    "experienceSourcePreference": [
+      {
+        "order": 1,
+        "source": "selectedResumeWithContent",
+        "example": "res_tailored_ai",
+        "expectContains": [
+          "小满模拟面试助手",
+          "报告生成成功率达到 96%"
+        ]
+      },
+      {
+        "order": 2,
+        "source": "profileItemsWhenSelectedResumeEmpty",
+        "example": "res_empty_items",
+        "expectFallbackTo": "profile.items",
+        "expectContains": [
+          "星河示例科技有限公司"
+        ]
+      },
+      {
+        "order": 3,
+        "source": "profileWhenNoResumeSelected",
+        "expectContains": [
+          "林知夏",
+          "Prompt 工程"
+        ]
+      }
+    ]
+  },
+  "jobs": [
+    {
+      "id": "job_ai_pm",
+      "title": "AI 产品经理",
+      "company": "示例未来科技有限公司"
+    },
+    {
+      "id": "job_ops",
+      "title": "产品运营",
+      "company": "示例北辰科技有限公司"
+    }
+  ],
+  "templateScenarios": [
+    {
+      "id": "greet-template-save-default",
+      "steps": [
+        "粘贴 referenceText 并识别固定/动态部分",
+        "预览确认，确认前不写入模板",
+        "点击保存为默认模板",
+        "刷新后默认模板仍存在"
+      ],
+      "expected": {
+        "previewWrites": 0,
+        "savedDefaultPersisted": true,
+        "templateTextMatchesConfirmedPreview": true
+      }
+    },
+    {
+      "id": "greet-template-temporary-adjust",
+      "steps": [
+        "在默认模板基础上临时调整措辞（不保存）",
+        "生成一次话术",
+        "重新打开模板设置"
+      ],
+      "expected": {
+        "generatedUsesTemporaryAdjustment": true,
+        "defaultTemplateUnchanged": true
+      }
+    },
+    {
+      "id": "greet-template-manual-save-as",
+      "steps": [
+        "手动修改生成的话术后点击另存为模板",
+        "确认后刷新"
+      ],
+      "expected": {
+        "newTemplatePersisted": true,
+        "oldDefaultRetainedUntilExplicitSwitch": true
+      }
+    },
+    {
+      "id": "greet-template-restore-default",
+      "steps": [
+        "切换/编辑模板后点击恢复默认",
+        "确认后刷新"
+      ],
+      "expected": {
+        "restoresBuiltInOrUserSavedDefault": true,
+        "noExamplePersonalInfo": true
+      }
+    }
+  ],
+  "stateRules": {
+    "preview": {
+      "mustNotWrite": [
+        "job.greeting",
+        "job.status",
+        "applications",
+        "job.updatedAt"
+      ],
+      "expectedJobStatus": "new",
+      "expectedGreeting": null
+    },
+    "formalGenerate": {
+      "mustRefreshJob": true,
+      "marksJobStatus": "greeted",
+      "greetingSavedOnJob": true,
+      "mustNotCreateOrAdvanceApplication": true,
+      "mustNotSendMessage": true,
+      "undo": {
+        "restoresStatus": "new",
+        "keepsGreetingText": true
+      }
+    },
+    "forbiddenOutput": [
+      "杭州",
+      "求职意向",
+      "期望在杭州",
+      "目前在杭州",
+      "张三",
+      "某某旧公司",
+      "旧岗位",
+      "13900000000",
+      "北京"
+    ]
+  }
+}

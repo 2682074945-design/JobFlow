@@ -75,6 +75,53 @@ globalThis.__jobflowExtraction = (() => {
     }
   };
 
+  const RESP_HEADING_RE = /^(?:岗位职责|职位职责|工作职责|职责描述|工作内容|你将负责|岗位描述)\s*[:：]?/;
+  const REQ_HEADING_RE = /^(?:任职要求|岗位要求|职位要求|任职资格|任职条件|我们希望你|你需要具备|招聘要求|能力要求|我们期待你)\s*[:：]?/;
+  const STOP_HEADING_RE = /^(?:薪资福利|福利待遇|公司介绍|关于我们|工作地点|投递方式|联系方式|团队介绍|职位诱惑|岗位亮点|招聘流程|职位亮点|工作福利|加分项)\s*[:：]?/;
+  const stripBulletLine = (line) => String(line || '')
+    .replace(/^(?:[-*•·●▪◦◆■□]+\s*|\d{1,2}\s*[、.．)）]\s*)/, '')
+    .trim();
+
+  function splitJdSections(jdText) {
+    const lines = String(jdText || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const responsibilities = [];
+    const requirements = [];
+    let mode = '';
+    for (const line of lines) {
+      if (REQ_HEADING_RE.test(line)) {
+        mode = 'req';
+        const rest = stripBulletLine(line.replace(REQ_HEADING_RE, '').replace(/^[:：]\s*/, ''));
+        if (rest) requirements.push(rest);
+        continue;
+      }
+      if (RESP_HEADING_RE.test(line)) {
+        mode = 'resp';
+        const rest = stripBulletLine(line.replace(RESP_HEADING_RE, '').replace(/^[:：]\s*/, ''));
+        if (rest) responsibilities.push(rest);
+        continue;
+      }
+      if (STOP_HEADING_RE.test(line)) {
+        mode = '';
+        continue;
+      }
+      if (mode === 'req') requirements.push(stripBulletLine(line));
+      else if (mode === 'resp') responsibilities.push(stripBulletLine(line));
+    }
+    if (!responsibilities.length) {
+      const fallback = lines.filter((line) => /(负责|参与|推动|主导|搭建|设计|优化|维护|分析|开发|协同|协助|跟进|落地)/.test(line));
+      responsibilities.push(...fallback.slice(0, 6).map(stripBulletLine));
+    }
+    if (!requirements.length) {
+      const fallback = lines.filter((line) => !RESP_HEADING_RE.test(line) && !STOP_HEADING_RE.test(line) &&
+        /(熟悉|掌握|具备|优先|经验|本科|硕士|博士|大专|学历|能力|了解|以上|应届|沟通|团队|扎实|良好)/.test(line));
+      requirements.push(...fallback.slice(0, 8).map(stripBulletLine));
+    }
+    return {
+      responsibilitiesText: responsibilities.filter(Boolean).join('\n'),
+      requirementsText: requirements.filter(Boolean).join('\n')
+    };
+  }
+
   /* ------------------------- 结构化数据（JSON-LD JobPosting） ------------------------- */
   function readJobPosting() {
     const scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
@@ -211,15 +258,23 @@ globalThis.__jobflowExtraction = (() => {
 
     const bodyText = visibleText(document.body);
     const warnings = [];
+    const loginTruncated = /登录查看完整内容|登录后查看完整内容|登录查看全部内容|登录后查看/.test(bodyText);
+    const looksCutOff = jdText.length >= 120 && jdText.length <= 300 && !/[。！？.!?；;）】]$/.test(jdText);
+    const isTruncated = Boolean((isSearchPage && selectedPath) || loginTruncated || looksCutOff);
+    const missingRequirements = jdText.length > 0 &&
+      !/(任职要求|岗位要求|职位要求|任职资格|任职条件|我们希望你|你需要具备|加分项|熟悉|熟练|掌握|具备|本科|硕士|学历|经验|优先)/.test(jdText);
     if (!title || !company || jdText.length < 20) {
       warnings.push('未能完整识别岗位信息，请确认已选中具体岗位，或在下方手动补全标题、公司与 JD。');
     }
     if (isSearchPage && selectedPath) {
       warnings.push('搜索页右侧详情可能不是全文，请核对 JD，必要时打开「查看更多信息」后重新读取。');
-    } else if (/登录查看完整内容|登录后查看完整内容|登录查看全部内容/.test(bodyText)) {
-      warnings.push('职位描述可能被网站截断，请登录后重新读取或手动补全 JD。');
+    } else if (isTruncated) {
+      warnings.push('职位描述可能被 BOSS 截断或仅显示摘要；请登录后重新读取，或手动补全 JD 和任职要求后再保存。');
+    } else if (missingRequirements) {
+      warnings.push('未识别到独立的任职要求段落，请核对并补充「任职要求」后再保存。');
     }
 
+    const sections = splitJdSections(jdText);
     return {
       url,
       pageTitle: document.title,
@@ -228,7 +283,11 @@ globalThis.__jobflowExtraction = (() => {
       location: locationText.split('\n')[0] || locationText,
       salary: salary.split('\n')[0] || salary,
       jdText,
-      warnings
+      warnings,
+      isTruncated,
+      missingRequirements,
+      responsibilitiesText: sections.responsibilitiesText,
+      requirementsText: sections.requirementsText
     };
   }
 
@@ -269,9 +328,19 @@ globalThis.__jobflowExtraction = (() => {
     ].filter(Boolean);
     const jdText = clean(jdCandidates.find((t) => t.length >= 40) || jdCandidates[0] || '').slice(0, 8000);
     const warnings = [];
+    const isTruncated = /登录查看完整内容|登录后查看完整内容|登录查看全部内容/.test(jdText) ||
+      (jdText.length >= 120 && jdText.length <= 300 && !/[。！？.!?；;）】]$/.test(jdText));
+    const missingRequirements = jdText.length > 0 &&
+      !/(任职要求|岗位要求|职位要求|任职资格|任职条件|资格要求|要求|负责|熟悉|熟练|掌握|具备|本科|硕士|学历|经验)/.test(jdText);
     if (!title || !company || jdText.length < 20) {
       warnings.push('当前页面可能不是岗位详情页，已尽力读取可见内容，请在保存前手动补全信息。');
     }
+    if (isTruncated) {
+      warnings.push('职位描述可能被截断或仅显示摘要；请登录后重新读取，或手动补全 JD 和任职要求后再保存。');
+    } else if (missingRequirements && jdText.length > 0) {
+      warnings.push('未识别到任职要求等关键内容，请核对并补充后再保存。');
+    }
+    const sections = splitJdSections(jdText);
     return {
       url: posting.url || location.href,
       pageTitle: document.title,
@@ -280,7 +349,11 @@ globalThis.__jobflowExtraction = (() => {
       location: clean(locationText).split('\n')[0] || '',
       salary: clean(salary).split('\n')[0] || '',
       jdText,
-      warnings
+      warnings,
+      isTruncated,
+      missingRequirements,
+      responsibilitiesText: sections.responsibilitiesText,
+      requirementsText: sections.requirementsText
     };
   }
 
@@ -294,6 +367,11 @@ globalThis.__jobflowExtraction = (() => {
     if (!result.location) result.location = posting.location || '';
     if (!result.salary) result.salary = posting.salary || '';
     if (!result.jdText) result.jdText = posting.jdText || metaContent(['description', 'og:description']);
+    if (!result.responsibilitiesText || !result.requirementsText) {
+      const sections = splitJdSections(result.jdText || '');
+      if (!result.responsibilitiesText) result.responsibilitiesText = sections.responsibilitiesText;
+      if (!result.requirementsText) result.requirementsText = sections.requirementsText;
+    }
     return result;
   } catch (err) {
     return {
@@ -304,7 +382,11 @@ globalThis.__jobflowExtraction = (() => {
       location: '',
       salary: '',
       jdText: '',
-      warnings: [`读取页面失败：${(err && err.message) || '未知错误'}，请手动填写岗位信息。`]
+      warnings: [`读取页面失败：${(err && err.message) || '未知错误'}，请手动填写岗位信息。`],
+      isTruncated: false,
+      missingRequirements: false,
+      responsibilitiesText: '',
+      requirementsText: ''
     };
   }
 })();

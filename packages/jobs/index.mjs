@@ -1,4 +1,5 @@
 export { parseJobFields, normalizeJobFields, PARSE_SYSTEM_PROMPT, buildParseUserPrompt } from './parse.mjs';
+export { parseJobFieldsLocal } from './local-parse.mjs';
 export {
   JOB_IMAGE_EXT_MIME,
   JOB_IMAGE_MIMES,
@@ -15,7 +16,16 @@ export {
   jobVisionUnavailableMessage
 } from './vision.mjs';
 export { analyzeJob, normalizeAnalysis, ANALYZE_SYSTEM_PROMPT, buildAnalyzeUserPrompt } from './analyze.mjs';
-export { generateGreeting, normalizeGreeting, GREETING_SYSTEM_PROMPT, buildGreetingUserPrompt } from './greeting.mjs';
+export {
+  generateGreeting,
+  reviseGreeting,
+  normalizeGreeting,
+  mergeGreetingProfile,
+  GREETING_SYSTEM_PROMPT,
+  REVISE_GREETING_SYSTEM_PROMPT,
+  buildGreetingUserPrompt,
+  buildReviseGreetingUserPrompt
+} from './greeting.mjs';
 export {
   tailorResume,
   toResumeContent,

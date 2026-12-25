@@ -393,8 +393,9 @@ test('engine：questionCountForDuration 与 aggregateQuestions（未作答不计
   // 没有已答题
   const empty = aggregateQuestions([questions[2]]);
   assert.equal(empty.count, 0);
-  assert.equal(empty.overallScore, 0);
-  assert.deepEqual(empty.dimensions, { content: 0, structure: 0, evidence: 0, depth: 0, clarity: 0 });
+  assert.equal(empty.scoredCount, 0);
+  assert.equal(empty.overallScore, null);
+  assert.equal(empty.dimensions, null);
 });
 
 test('engine：planInterview 调用 interview.start，清洗空题/超长/非法 kind 并补齐', async () => {
@@ -474,7 +475,7 @@ test('engine：evaluateAnswer 清洗 bounds 与 quotedPhrase 兜底', async () =
   assert.ok(answer.includes(evaluation.quotedPhrase));
   assert.ok(followUp === null || typeof followUp === 'string');
 
-  // 越界 AI 输出 → 清洗
+  // 越界/缺维/非数字 AI 输出 → 拒收为 scoring_failed（不钳制、不补 60）
   const badAI = {
     chat: async () => ({
       evaluation: {
@@ -496,22 +497,27 @@ test('engine：evaluateAnswer 清洗 bounds 与 quotedPhrase 兜底', async () =
     answer,
     question: { text: '问题', kind: 'behavior' },
   });
-  assert.equal(cleaned.evaluation.score, 100);
-  assert.equal(cleaned.evaluation.dimensions.content, 0);
-  assert.equal(cleaned.evaluation.dimensions.structure, 100);
-  assert.ok(cleaned.evaluation.dimensions.evidence >= 0 && cleaned.evaluation.dimensions.evidence <= 100);
-  assert.ok(cleaned.evaluation.feedback.length > 0);
-  assert.ok(Array.isArray(cleaned.evaluation.strengths) && cleaned.evaluation.strengths.length >= 1);
-  assert.ok(Array.isArray(cleaned.evaluation.improvements) && cleaned.evaluation.improvements.length >= 1);
-  assert.ok(cleaned.evaluation.improvedAnswer.length > 0);
-  assert.ok(answer.includes(cleaned.evaluation.quotedPhrase), 'quotedPhrase 必须来自回答原文');
+  assert.equal(cleaned.evaluation.status, 'scoring_failed');
+  assert.equal(cleaned.evaluation.score, null);
+  assert.equal(cleaned.evaluation.dimensions, null);
+  assert.equal(cleaned.evaluation.retryable, true);
+  assert.ok(cleaned.evaluation.meta.errors.length >= 1);
   assert.equal(cleaned.followUp, null);
 
-  // normalizeEvaluation 纯函数：quotedPhrase 为原文前 30 字以内
-  const ev = normalizeEvaluation({ score: 150, dimensions: {}, quotedPhrase: '不存在' }, '这是一段很长的回答原文，用来测试引用短语的兜底逻辑是否正确。');
-  assert.equal(ev.score, 100);
-  assert.ok(ev.quotedPhrase.length > 0 && ev.quotedPhrase.length <= 30);
-  assert.ok('这是一段很长的回答原文，用来测试引用短语的兜底逻辑是否正确。'.includes(ev.quotedPhrase));
+  // normalizeEvaluation 纯函数：越界 → scoring_failed；合法分数保留并兜底引用
+  const answerText = '这是一段很长的回答原文，用来测试引用短语的兜底逻辑是否正确。';
+  const ev = normalizeEvaluation({ score: 150, dimensions: {}, quotedPhrase: '不存在' }, answerText);
+  assert.equal(ev.status, 'scoring_failed');
+  assert.equal(ev.score, null);
+  assert.equal(ev.dimensions, null);
+  const okEv = normalizeEvaluation(
+    { score: 80, dimensions: { content: 80, structure: 80, evidence: 80, depth: 80, clarity: 80 }, quotedPhrase: '不存在' },
+    answerText
+  );
+  assert.equal(okEv.status, 'scored');
+  assert.equal(okEv.score, 80);
+  assert.ok(okEv.quotedPhrase.length > 0 && okEv.quotedPhrase.length <= 30);
+  assert.ok(answerText.includes(okEv.quotedPhrase));
 });
 
 test('engine：decideNext 追问深度上限 2 与 maxQuestions = planned + 3 上限', async () => {

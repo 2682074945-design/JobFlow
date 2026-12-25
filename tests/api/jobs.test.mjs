@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createApp } from '../../server/index.mjs';
+import { createMockBackend } from '../../web/lib/mock-backend.js';
 
 const SAMPLE_JD = [
   '岗位：前端开发工程师',
@@ -72,6 +73,240 @@ async function startApp(prefix = 'jobflow-jobs-') {
     await fs.rm(dataDir, { recursive: true, force: true });
   }
   return { app, request, close };
+}
+
+// 同一组契约分别走临时目录中的 HTTP 服务与独立内存存储的演示后端。
+async function jobApi(t, backend) {
+  if (backend === 'mock') {
+    const saved = new Map();
+    const storage = { getItem: (key) => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+    const fetchDemoData = () => ({ jobs: [], resumes: [], profile: PROFILE });
+    // 每个请求从存储重新加载，确保写入能跨刷新保留。
+    return (...args) => createMockBackend({ storage, fetchDemoData }).api(...args);
+  }
+  const { request, close } = await startApp();
+  t.after(close);
+  return async (...args) => {
+    const { status, data } = await request(...args);
+    if (status !== 200) throw Object.assign(new Error(data.error.message), { status, code: data.error.code });
+    return data;
+  };
+}
+
+for (const backend of ['http', 'mock']) {
+  const invalid = { status: 400, code: 'VALIDATION_ERROR' };
+  const jobInput = { jdText: SAMPLE_JD, title: '前端开发工程师', company: '星河科技' };
+
+  test(`${backend}：仅为本岗位有效定制简历启用默认，重新生成时跟随，改绑或删除时关闭`, async (t) => {
+    const api = await jobApi(t, backend);
+    await assert.rejects(api('POST', '/api/jobs', { ...jobInput, useTailoredResume: true }), invalid);
+    const { job } = await api('POST', '/api/jobs', jobInput);
+    const path = `/api/jobs/${job.id}`;
+    const readJob = async () => (await api('GET', '/api/state')).jobs[0];
+    assert.equal(job.useTailoredResume, false);
+    for (const value of [true, 'false', 1, null]) {
+      await assert.rejects(api('PUT', path, { title: '不应写入', useTailoredResume: value }), invalid);
+    }
+    assert.equal((await readJob()).title, job.title);
+    const { resume: first } = await api('POST', path + '/tailor', {});
+    assert.equal(first.jobId, job.id);
+    assert.doesNotMatch(first.content.basic.summary, /岗位核心要求/);
+    assert.equal((await readJob()).useTailoredResume, false);
+    await api('PUT', path, { useTailoredResume: true });
+    assert.equal((await api('GET', '/api/data/export')).jobs[0].useTailoredResume, true);
+    await api('PUT', path, { useTailoredResume: false });
+    assert.equal((await readJob()).useTailoredResume, false);
+    assert.equal((await readJob()).tailoredResumeId, first.id);
+    await api('PUT', path, { useTailoredResume: true });
+    const { resume } = await api('POST', path + '/tailor', { mode: ' aggressive ' });
+    assert.match(resume.content.basic.summary, /岗位核心要求/);
+    assert.notEqual(resume.id, first.id);
+    assert.equal((await readJob()).tailoredResumeId, resume.id);
+    assert.equal((await readJob()).useTailoredResume, true);
+    const resumePath = `/api/resumes/${resume.id}`;
+    await assert.rejects(api('PUT', resumePath, { jobId: 1 }), invalid);
+    const moved = await api('PUT', resumePath, { jobId: ' other ' });
+    assert.equal(moved.resume.jobId, 'other');
+    assert.equal((await readJob()).useTailoredResume, false);
+    await assert.rejects(api('PUT', path, { useTailoredResume: true }), invalid);
+    await api('PUT', resumePath, { jobId: job.id });
+    assert.equal((await readJob()).useTailoredResume, false);
+    await api('PUT', path, { useTailoredResume: true });
+    await api('DELETE', resumePath);
+    assert.equal((await readJob()).useTailoredResume, false);
+    await assert.rejects(api('PUT', path, { useTailoredResume: true }), invalid);
+    assert.equal((await api('PUT', path, { useTailoredResume: false })).job.useTailoredResume, false);
+  });
+
+  test(`${backend}：手改 parsed 支持部分覆盖和清空，本地优化只在保存简历时关联岗位`, async (t) => {
+    const api = await jobApi(t, backend);
+    const { job } = await api('POST', '/api/jobs', jobInput);
+    const path = `/api/jobs/${job.id}`;
+    const { job: updated } = await api('PUT', path, {
+      parsed: { skills: [' React ', 'REACT', { name: 'SQL' }], requirements: [] }
+    });
+    assert.deepEqual(updated.parsed, { ...job.parsed, skills: ['React', 'SQL'], requirements: [] });
+    const params = { profile: PROFILE, jobId: job.id };
+    const optimize = (body) => api('POST', '/api/resumes/optimize', { ...params, ...body });
+    await assert.rejects(optimize({ local: 'true' }), invalid);
+    await assert.rejects(optimize({ jobId: 123 }), invalid);
+    const preview = await optimize({ local: true });
+    assert.equal(preview.local, true);
+    assert.equal(preview.source, 'local');
+    const normal = await optimize({});
+    assert.equal(normal.local, false);
+    assert.equal(normal.source, 'mock');
+    assert.equal((await api('GET', '/api/resumes')).resumes.length, 0);
+    const { resume } = await api('POST', '/api/resumes', { ...preview, kind: 'optimized', jobId: job.id });
+    assert.equal(resume.jobId, job.id);
+    assert.equal((await api('GET', '/api/jobs')).jobs[0].tailoredResumeId, null);
+    await assert.rejects(api('PUT', path, { tailoredResumeId: resume.id, useTailoredResume: true }), invalid);
+    const { resume: tailored } = await api('POST', path + '/tailor', { resumeId: resume.id, mode: 'standard' });
+    await api('PUT', path, { useTailoredResume: true });
+    await api('PUT', path, { priority: 'high', tailoredResumeId: resume.id });
+    const edited = await api('PUT', '/api/resumes/' + resume.id, { jobId: null });
+    assert.equal(edited.resume.jobId, null);
+    await api('PUT', '/api/resumes/' + resume.id, { jobId: job.id });
+    const current = (await api('GET', '/api/jobs')).jobs[0];
+    assert.equal(current.tailoredResumeId, tailored.id);
+    assert.equal(current.useTailoredResume, true);
+    assert.deepEqual(current.parsed, updated.parsed);
+  });
+
+  test(`${backend}：旧数据与无效关联默认关闭，导入拒绝非布尔开关`, async (t) => {
+    const api = await jobApi(t, backend);
+    const data = {
+      profile: PROFILE, applications: [], interviews: [], reviews: [],
+      resumes: [{ id: 'r', jobId: 'a', kind: 'tailored', content: PROFILE }],
+      jobs: [
+        { id: 'a', tailoredResumeId: 'r' },
+        { id: 'b', tailoredResumeId: 'r', useTailoredResume: true },
+        { id: 'c', tailoredResumeId: 'missing', useTailoredResume: true }
+      ]
+    };
+    await api('POST', '/api/data/import', { data });
+    assert.deepEqual((await api('GET', '/api/jobs')).jobs.map((j) => j.useTailoredResume), [false, false, false]);
+    data.jobs[0].useTailoredResume = 'true';
+    await assert.rejects(api('POST', '/api/data/import', { data }), invalid);
+    data.jobs[0].useTailoredResume = true;
+    await api('POST', '/api/data/import', { data });
+    assert.deepEqual((await api('GET', '/api/state')).jobs.map((j) => j.useTailoredResume), [true, false, false]);
+    const legacy = (await api('GET', '/api/jobs')).jobs;
+    assert.ok(legacy.every((j) => !j.status || j.status === 'new'), '无 status 的旧数据应兼容为默认新岗位');
+    const marked = await api('PUT', '/api/jobs/a', { status: 'greeted' });
+    assert.equal(marked.job.status, 'greeted');
+    assert.equal((await api('PUT', '/api/jobs/a', { status: 'new' })).job.status, 'new');
+  });
+
+  test(`${backend}：D1 四来源字段级合并，话术禁提城市/求职意向`, async (t) => {
+    const api = await jobApi(t, backend);
+    const profile = {
+      ...PROFILE,
+      basic: { ...PROFILE.basic, location: '成都', title: '视觉设计师' }
+    };
+    await api('PUT', '/api/profile', { profile });
+    const { resume: sourceResume } = await api('POST', '/api/resumes', {
+      name: '备选简历',
+      kind: 'master',
+      content: {
+        basic: {
+          name: '小陈',
+          title: '视觉设计师',
+          email: 'chen@example.com',
+          phone: '13900000000',
+          location: '上海',
+          summary: '专注视觉与交互设计。'
+        },
+        skills: ['Vue', 'CSS'],
+        items: [
+          {
+            id: 'item_alt',
+            type: 'project',
+            title: '校园二手交易平台',
+            org: '示例学院',
+            role: '前端负责人',
+            start: '2024-09',
+            end: '2024-12',
+            bullets: ['使用 Vue 完成页面搭建'],
+            tags: ['Vue']
+          }
+        ]
+      }
+    });
+    const { job } = await api('POST', '/api/jobs', {
+      jdText: SAMPLE_JD,
+      title: '前端开发工程师',
+      company: '星河科技'
+    });
+    const greetingPath = `/api/jobs/${job.id}/greeting`;
+    const assertNoD3 = (text) => {
+      assert.ok(!text.includes('成都'), `话术不得提及城市：${text}`);
+      assert.ok(!text.includes('视觉设计师'), `话术不得提及求职意向：${text}`);
+    };
+
+    // 分支 1：无简历/无投递回退经历库
+    const gFallback = await api('POST', greetingPath, {});
+    assert.ok(gFallback.greeting.text.includes('小林'));
+    assert.ok(gFallback.greeting.text.includes('星河示例公司'));
+    assertNoD3(gFallback.greeting.text);
+
+    // 分支 2：useProfile
+    const gUseProfile = await api('POST', greetingPath, { useProfile: true });
+    assert.ok(gUseProfile.greeting.text.includes('小林'));
+    assert.ok(gUseProfile.greeting.text.includes('星河示例公司'));
+    assertNoD3(gUseProfile.greeting.text);
+
+    // 分支 3：resumeId —— 身份用经历库覆盖，经历用所选简历
+    const gResume = await api('POST', greetingPath, { resumeId: sourceResume.id });
+    assert.ok(gResume.greeting.text.includes('小林'));
+    assert.ok(gResume.greeting.text.includes('示例学院'));
+    assert.ok(!gResume.greeting.text.includes('小陈'));
+    assert.ok(!gResume.greeting.text.includes('星河示例公司'));
+    assertNoD3(gResume.greeting.text);
+
+    // 分支 4：投递快照 —— 同样按字段级合并
+    await api('POST', '/api/applications', { jobId: job.id, stage: 'resume_sent', resumeId: sourceResume.id });
+    const gSnapshot = await api('POST', greetingPath, {});
+    assert.ok(gSnapshot.greeting.text.includes('小林'));
+    assert.ok(gSnapshot.greeting.text.includes('示例学院'));
+    assert.ok(!gSnapshot.greeting.text.includes('小陈'));
+    assertNoD3(gSnapshot.greeting.text);
+  });
+
+  test(`${backend}：生成标记已发送、撤销、手动编辑不改状态、重新生成幂等`, async (t) => {
+    const api = await jobApi(t, backend);
+    const invalidStatus = { status: 400, code: 'INVALID_STATUS' };
+    await api('PUT', '/api/profile', { profile: PROFILE });
+    const { job } = await api('POST', '/api/jobs', {
+      jdText: SAMPLE_JD,
+      title: '前端开发工程师',
+      company: '星河科技'
+    });
+    assert.equal(job.status, 'new');
+    const jobPath = `/api/jobs/${job.id}`;
+    const first = await api('POST', jobPath + '/greeting', {});
+    assert.equal(first.job.status, 'greeted');
+    assert.ok(first.job.greeting.text.length > 10);
+    assert.equal((await api('GET', '/api/state')).jobs[0].status, 'greeted');
+
+    const edited = await api('PUT', jobPath + '/greeting', { text: first.greeting.text + '【手动】' });
+    assert.equal(edited.job.status, 'greeted', '手动编辑保存话术不改状态');
+    for (const bad of ['applied', '', 'GREETED', null, 1]) {
+      await assert.rejects(api('PUT', jobPath, { status: bad }), invalidStatus);
+    }
+    const undone = await api('PUT', jobPath, { status: 'new' });
+    assert.equal(undone.job.status, 'new');
+    const afterUndo = (await api('GET', '/api/jobs')).jobs[0];
+    assert.equal(afterUndo.status, 'new');
+    assert.equal(afterUndo.greeting.text, edited.greeting.text, '撤销状态不改话术内容');
+
+    const editedAfterUndo = await api('PUT', jobPath + '/greeting', { text: '手动再改一次' });
+    assert.equal(editedAfterUndo.job.status, 'new', '手动编辑不会重新标记已发送');
+    const regenerated = await api('POST', jobPath + '/greeting', {});
+    assert.equal(regenerated.job.status, 'greeted', '重新生成再次标记');
+    const again = await api('POST', jobPath + '/greeting', {});
+    assert.equal(again.job.status, 'greeted', '重新生成标记幂等');
+  });
 }
 
 test('岗位：解析、创建（自动补全与手动字段）、更新、删除与错误码', async () => {
@@ -334,15 +569,17 @@ test('岗位：AI 分析、定制简历、打招呼话术与简历来源', async
     assert.ok(!Number.isNaN(Date.parse(greeting.updatedAt)));
     assert.deepEqual(jobWithGreeting.greeting, greeting);
     assert.equal(jobWithGreeting.id, jobId);
+    assert.equal(jobWithGreeting.status, 'greeted', '生成成功应标记为已发送打招呼语');
 
     const jobsAfterGreeting = await request('GET', '/api/jobs');
     assert.deepEqual(jobsAfterGreeting.data.jobs.find((item) => item.id === jobId).greeting, greeting);
 
-    // greeting：指定 resumeId 使用对应简历内容
+    // greeting：指定 resumeId 时按 D1 合并（身份用经历库非空值，经历用所选简历非空值）
     const greetingAlt = await request('POST', `/api/jobs/${jobId}/greeting`, { resumeId: altResumeId });
     assert.equal(greetingAlt.status, 200);
-    assert.ok(greetingAlt.data.greeting.text.includes('小陈'));
-    assert.ok(!greetingAlt.data.greeting.text.includes('小林'));
+    assert.ok(greetingAlt.data.greeting.text.includes('小林'));
+    assert.ok(!greetingAlt.data.greeting.text.includes('小陈'));
+    assert.ok(greetingAlt.data.greeting.text.includes('示例学院'));
     assert.ok(Array.isArray(greetingAlt.data.job.greeting.tips));
     assert.ok(!Number.isNaN(Date.parse(greetingAlt.data.greeting.updatedAt)));
 

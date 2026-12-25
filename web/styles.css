@@ -430,6 +430,18 @@ img, svg {
   text-overflow: ellipsis;
 }
 
+/* 桌面端顶部只保留面包屑，页面主标题由正文页头承担，避免同一标题重复出现 */
+@media (min-width: 600px) {
+  .topbar-title {
+    display: none;
+  }
+
+  .topbar {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}
+
 .topbar-right {
   display: flex;
   align-items: center;
@@ -830,6 +842,70 @@ img, svg {
 .badge-primary {
   background: var(--c-primary-weak);
   color: var(--c-primary-strong);
+}
+
+/* ---------- 岗位定制简历 ---------- */
+.jobs-view .job-item-source-row {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.jobs-tailored-status {
+  flex: 1 1 190px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.jobs-tailored-status .jobs-updated {
+  display: block;
+  margin-top: 3px;
+}
+
+.jobs-tailored-default {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.jobs-tailored-default:has(input:disabled) {
+  color: var(--c-muted);
+  cursor: default;
+}
+
+.jobs-tailored-default input {
+  appearance: none;
+  flex: none;
+  width: 34px;
+  height: 20px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--c-muted);
+  cursor: inherit;
+}
+
+.jobs-tailored-default input::before {
+  content: "";
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--c-surface);
+}
+
+.jobs-tailored-default input:checked {
+  background: var(--c-primary-strong);
+}
+
+.jobs-tailored-default input:checked::before {
+  transform: translateX(14px);
+}
+
+.jobs-tailored-default input:disabled {
+  opacity: 0.5;
 }
 
 /* ---------- 表单 ---------- */
@@ -2786,6 +2862,11 @@ img, svg {
   }
 
   .crumbs {
+    display: none;
+  }
+
+  /* 窄屏顶部已显示当前页面标题，正文页头不再重复标题 */
+  .page-header .page-title {
     display: none;
   }
 

@@ -3,6 +3,9 @@ import {
   normalizeContent,
   normalizeProfile,
   normalizeLayout,
+  normalizeCustomFields,
+  normalizeSkillLines,
+  normalizeLinks,
   emptyProfile,
   createId,
   ITEM_TYPES
@@ -33,8 +36,18 @@ export function mergeProfiles(base, patch) {
   const merged = {
     basic: { ...a.basic },
     layout: { ...a.layout },
+    customFields: a.customFields.map((field) => ({ ...field })),
     skills: [...a.skills],
-    items: a.items.map((it) => ({ ...it, bullets: [...it.bullets], tags: [...it.tags] }))
+    skillLines: a.skillLines.map((line) => ({ ...line })),
+    items: a.items.map((it) => ({ ...it, bullets: [...it.bullets], tags: [...it.tags] })),
+    sectionOrder: [...a.sectionOrder],
+    sectionTitles: { ...a.sectionTitles },
+    customSections: a.customSections.map((sec) => ({
+      ...sec,
+      lines: [...sec.lines],
+      items: sec.items.map((it) => ({ ...it, bullets: [...it.bullets], tags: [...it.tags] }))
+    })),
+    links: a.links.map((link) => ({ ...link }))
   }
   if (b.basic && typeof b.basic === 'object') {
     for (const key of Object.keys(merged.basic)) {
@@ -44,6 +57,8 @@ export function mergeProfiles(base, patch) {
   if (b.layout && typeof b.layout === 'object' && !Array.isArray(b.layout)) {
     merged.layout = { ...merged.layout, ...b.layout }
   }
+  if (Array.isArray(b.customFields)) merged.customFields = normalizeCustomFields(b.customFields)
+  if (Array.isArray(b.skillLines)) merged.skillLines = normalizeSkillLines(b.skillLines)
   if (Array.isArray(b.skills)) {
     const seen = new Set(merged.skills.map((s) => s.toLowerCase()))
     for (const s of b.skills) {
@@ -56,6 +71,10 @@ export function mergeProfiles(base, patch) {
       merged.skills.push(v)
     }
   }
+  if (Array.isArray(b.sectionOrder)) merged.sectionOrder = b.sectionOrder
+  if (b.sectionTitles && typeof b.sectionTitles === 'object' && !Array.isArray(b.sectionTitles)) merged.sectionTitles = { ...merged.sectionTitles, ...b.sectionTitles }
+  if (Array.isArray(b.customSections)) merged.customSections = b.customSections
+  if (Array.isArray(b.links)) merged.links = normalizeLinks(b.links)
   if (Array.isArray(b.items) && b.items.length > 0) {
     merged.items = b.items.map((item, index) => {
       const src = item && typeof item === 'object' ? item : {}
@@ -102,8 +121,72 @@ export function restoreMediaFields(targetContent, sourceContent) {
   const source = normalizeContent(sourceRaw || {})
   const target = normalizeContent(targetContent && typeof targetContent === 'object' ? targetContent : {})
   target.basic.photo = source.basic.photo
+  // 页头身份字段属于用户原始资料，AI 优化/定制不得改写（与 W5 结构保护口径一致）
+  for (const field of ['name', 'title', 'email', 'phone', 'location']) {
+    target.basic[field] = source.basic[field]
+  }
   target.layout = normalizeLayout(source.layout)
+  // 页头自定义信息、章节顺序与自定义章节属于用户原始资料，AI 优化/定制不得丢失或改写
+  target.customFields = source.customFields.map((field) => ({ ...field }))
+  // 技能小标题行（标签+内容）属于原稿结构，AI 优化/定制不得丢失或改写
+  target.skillLines = source.skillLines.map((line) => ({ ...line }))
+  target.sectionOrder = [...source.sectionOrder]
+  target.sectionTitles = { ...source.sectionTitles }
+  // 保留条目原始日期连接线（如教育短横）与 id（AI 若省略 id 不应改变条目身份）
+  const byId = new Map(source.items.map((it) => [it.id, it]))
+  const bySig = new Map(source.items.map((it) => [`${it.type}|${it.org}|${it.title}`, it]))
+  for (const item of target.items) {
+    const orig = byId.get(item.id) || bySig.get(`${item.type}|${item.org}|${item.title}`)
+    if (!orig) continue
+    if (!item.id) item.id = orig.id
+    if (orig.dateDash) item.dateDash = orig.dateDash
+  }
+  target.customSections = source.customSections.map((sec) => ({
+    ...sec,
+    lines: [...sec.lines],
+    items: sec.items.map((it) => ({ ...it, bullets: [...it.bullets], tags: [...it.tags] }))
+  }))
+  // 作品链接属于用户资料，AI 优化/定制/压缩不得丢失或改写（仅用户手动增改删）
+  target.links = source.links.map((link) => ({ ...link }))
   return target
+}
+
+// 行内角色标记统计：[[h:小标题]] / [[bu:重点]] / [[b:加粗]] / [[u:下划线]] / 旧 [[重点]]
+const FORMAT_MARKER_RE = /\[\[([^\]\n]+)\]\]/g
+const FORMAT_PREFIX_RE = /^(bu|b|u|h):/
+
+export function collectFormatRoles(content) {
+  const src = normalizeContent(content || {})
+  const counts = { h: 0, bu: 0, b: 0, u: 0, legacy: 0 }
+  const scan = (value) => {
+    const text = String(value === undefined || value === null ? '' : value)
+    for (const match of text.matchAll(FORMAT_MARKER_RE)) {
+      const inner = match[1]
+      const pm = inner.match(FORMAT_PREFIX_RE)
+      counts[pm ? pm[1] : 'legacy'] += 1
+    }
+  }
+  scan(src.basic.summary)
+  for (const item of src.items) for (const bullet of item.bullets) scan(bullet)
+  for (const sec of src.customSections) {
+    for (const line of sec.lines) scan(line)
+    for (const item of sec.items) for (const bullet of item.bullets) scan(bullet)
+  }
+  for (const line of src.skillLines) scan(line.content)
+  return counts
+}
+
+export function checkFormatConstraints(before, after) {
+  const a = collectFormatRoles(before)
+  const b = collectFormatRoles(after)
+  const labels = { h: '小标题', bu: '重点', b: '加粗', u: '下划线', legacy: '旧重点' }
+  const violations = []
+  for (const key of ['h', 'bu', 'b', 'u', 'legacy']) {
+    if (a[key] !== b[key]) {
+      violations.push(`${labels[key]}格式片段数量变化（原 ${a[key]} 处，现 ${b[key]} 处）`)
+    }
+  }
+  return { ok: violations.length === 0, violations, before: a, after: b }
 }
 
 export function normalizeForMatch(value) {
@@ -116,8 +199,15 @@ export function profileToSearchText(profile) {
     p.basic.name,
     p.basic.title,
     p.basic.summary,
+    ...p.customFields.flatMap((field) => [field.label, field.value]),
     ...p.skills,
-    ...p.items.flatMap((it) => [it.title, it.org, it.role, ...it.bullets, ...it.tags])
+    ...p.skillLines.flatMap((line) => [line.label, line.content]),
+    ...p.items.flatMap((it) => [it.title, it.org, it.role, ...it.bullets, ...it.tags]),
+    ...p.customSections.flatMap((sec) => [
+      sec.title,
+      ...sec.lines,
+      ...sec.items.flatMap((it) => [it.title, it.org, it.role, ...it.bullets])
+    ])
   ]
   return parts.filter(Boolean).join('\n')
 }
@@ -211,6 +301,33 @@ export function collectFacts(profile) {
   }
 }
 
+const FACT_NUMBER_RE = /\d+(?:\.\d+)?%?/g
+
+// 数字 token 统计口径与 web/lib/resume-draft.js collectNumberTokens / checkFactViolations 一致
+function collectFactNumberTokens(profile) {
+  const p = normalizeContent(profile || {})
+  const tokens = new Set()
+  const add = (text) => {
+    const s = text === undefined || text === null ? '' : String(text)
+    for (const m of s.matchAll(FACT_NUMBER_RE)) tokens.add(m[0])
+  }
+  add(p.basic.summary)
+  for (const item of p.items) {
+    for (const field of ['title', 'org', 'role', 'start', 'end']) add(item[field])
+    for (const bullet of item.bullets) add(bullet)
+  }
+  for (const sec of p.customSections) {
+    for (const line of sec.lines) add(line)
+    for (const item of sec.items) {
+      for (const field of ['title', 'org', 'role', 'start', 'end']) add(item[field])
+      for (const bullet of item.bullets) add(bullet)
+    }
+  }
+  for (const skill of p.skills) add(skill)
+  for (const line of p.skillLines) add(`${line.label} ${line.content}`)
+  return tokens
+}
+
 /**
  * 事实约束检查：优化/定制后的内容不得新增不存在的公司、学校、项目或技能，
  * 也不得改动原有条目的单位、标题、时间等事实字段。
@@ -224,6 +341,11 @@ export function checkFactConstraints(before, after) {
   const aTitles = new Set(a.items.map((it) => it.title).filter(Boolean))
   const aSkills = new Set(a.skills.map((s) => s.toLowerCase()))
 
+  for (const field of ['name', 'title', 'email', 'phone', 'location']) {
+    if (String(a.basic[field] || '') !== String(b.basic[field] || '')) {
+      violations.push(`页头保护字段被修改：${field}`)
+    }
+  }
   for (const item of b.items) {
     if (item.org && !aOrgs.has(item.org)) {
       violations.push(`新增了原文不存在的单位/学校：${item.org}`)
@@ -251,6 +373,12 @@ export function checkFactConstraints(before, after) {
       violations.push(`新增了原文不存在的技能：${skill}`)
     }
   }
+  const aNums = collectFactNumberTokens(a)
+  const bNums = collectFactNumberTokens(b)
+  const newNums = [...bNums].filter((token) => !aNums.has(token))
+  if (newNums.length) {
+    violations.push(`新增或改写了数字事实：${newNums.slice(0, 5).join('、')}`)
+  }
   return { ok: violations.length === 0, violations }
 }
 
@@ -272,6 +400,8 @@ export default {
   dedupeStrings,
   collectFacts,
   checkFactConstraints,
+  collectFormatRoles,
+  checkFormatConstraints,
   normalizeForMatch,
   ensureSentence,
   SKILL_DICTIONARY

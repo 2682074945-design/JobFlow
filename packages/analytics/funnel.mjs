@@ -257,8 +257,41 @@ function isCompletedInterview(interview) {
   return Boolean(interview.report && typeof interview.report === 'object');
 }
 
+function isPracticeInterview(interview) {
+  return Boolean(interview && typeof interview === 'object' && interview.mode === 'practice');
+}
+
+function numericScore(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+}
+
+/** 练习（专项训练）单独统计：不计入真实模拟面试能力与成长趋势。 */
+function buildPracticeStats(interviewList) {
+  const completed = interviewList.filter((it) => isCompletedInterview(it) && isPracticeInterview(it));
+  let scoredCount = 0;
+  let sum = 0;
+  for (const interview of completed) {
+    const report = interview.report && typeof interview.report === 'object' ? interview.report : {};
+    const overall = numericScore(report.overallScore);
+    if (overall !== null) {
+      scoredCount += 1;
+      sum += overall;
+    }
+  }
+  return {
+    count: completed.length,
+    scoredCount,
+    avgScore: scoredCount ? round1(sum / scoredCount) : 0
+  };
+}
+
 function buildInterviewStats(interviewList) {
-  const completed = interviewList.filter(isCompletedInterview);
+  // 真实进度/模拟面试能力只统计 real（旧数据无 mode 按 real）；practice 单独返回，不混入真实统计。
+  const realList = interviewList.filter((item) => !isPracticeInterview(item));
+  const practiceList = interviewList.filter((item) => isPracticeInterview(item));
+  const completed = realList.filter(isCompletedInterview);
   const sums = {};
   const counts = {};
   for (const key of DIMENSION_KEYS) {
@@ -325,7 +358,8 @@ function buildInterviewStats(interviewList) {
     count: completed.length,
     avgByDimension,
     trend: trendSorted,
-    weakTopics
+    weakTopics,
+    practice: buildPracticeStats(practiceList)
   };
 }
 
@@ -351,6 +385,12 @@ function buildLocalSummary(stats, limited) {
   }
   if (interview.count > 0) {
     parts.push(`已完成 ${interview.count} 次模拟面试。`);
+  }
+  const practice = interview.practice && typeof interview.practice === 'object' ? interview.practice : null;
+  if (practice && practice.count > 0) {
+    parts.push(
+      `另有 ${practice.count} 次专项训练记录${practice.scoredCount > 0 ? `（平均 ${practice.avgScore} 分）` : ''}，单独统计，不计入真实模拟与投递进度。`
+    );
   }
   return parts.join('');
 }

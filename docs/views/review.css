@@ -622,3 +622,118 @@
     page-break-inside: avoid;
   }
 }
+
+/* ---------- 我的反问（按岗位聚合） ---------- */
+.review-reverse-section {
+  min-width: 0;
+  padding: 18px 20px;
+}
+
+.review-reverse-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.review-reverse-group {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--c-border);
+  border-radius: 12px;
+}
+
+.review-reverse-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.review-reverse-list,
+.review-detail-reverse-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.review-reverse-item {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--c-border);
+  border-radius: 10px;
+  background: #fffaf6;
+}
+
+.review-reverse-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.review-reverse-q,
+.review-reverse-a,
+.review-reverse-cite {
+  font-size: 13px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.review-reverse-q {
+  font-weight: 600;
+}
+
+.review-reverse-a {
+  margin-top: 4px;
+}
+
+.review-reverse-cites {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.review-reverse-time {
+  font-size: 12px;
+}
+
+.review-reverse-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.review-reverse-link {
+  color: var(--c-primary-strong);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+
+.review-reverse-link:hover {
+  text-decoration: underline;
+}
+
+.review-detail-reverse {
+  min-width: 0;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--c-border);
+}
+
+.review-detail-reverse .mini-title {
+  margin-bottom: 10px;
+}
+
+@media (max-width: 720px) {
+  .review-reverse-section {
+    padding: 14px;
+  }
+}

@@ -276,6 +276,24 @@ function setResumePageStyle(enabled) {
   }
 }
 
+// W0 共享打印接入：打印克隆保留真实 <a href>（Chrome 打印/另存 PDF 可生成 URI 注解），
+// 仅允许 http/https，拒绝 javascript:/data:/file: 等不安全协议。
+function preparePrintAnchors(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('a[href]').forEach((a) => {
+    const href = String(a.getAttribute('href') || '').trim();
+    if (!/^https?:\/\/[^\s]+$/i.test(href)) {
+      a.removeAttribute('href');
+      return;
+    }
+    a.setAttribute('href', href);
+    a.setAttribute('rel', 'noopener noreferrer');
+    if (!a.getAttribute('target')) a.setAttribute('target', '_blank');
+    if (!a.getAttribute('title')) a.setAttribute('title', href);
+    a.setAttribute('data-print-link', '1');
+  });
+}
+
 function preparePrint() {
   let root = document.getElementById('print-root');
   if (!root) {
@@ -301,6 +319,7 @@ function preparePrint() {
   clone.removeAttribute('id');
   clone.removeAttribute('data-testid');
   clone.classList.add('print-clone');
+  preparePrintAnchors(clone);
   root.appendChild(clone);
   if (resumeTarget) {
     root.setAttribute('data-print-target', 'resume');
