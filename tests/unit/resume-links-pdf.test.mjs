@@ -49,26 +49,26 @@ const FIXTURE_URLS = [
 
 function buildFixtureContent() {
   return {
-    basic: { name: '示例用户', title: 'AI 产品经理', email: 'example@example.com', phone: '138-0000-0000', location: '示例城市' },
+    basic: { name: 'Example User', title: 'AI Product Manager', email: 'example@example.com', phone: '138-0000-0000', location: 'Example City' },
     items: [
       {
         id: 'proj_demo',
         type: 'project',
-        title: '示例项目',
-        org: '个人项目',
-        role: '项目负责人',
+        title: 'Demo Project',
+        org: 'Personal project',
+        role: 'Project lead',
         start: '2023.09',
         end: '2023.12',
-        bullets: ['设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。', '推动需求落地，报告生成成功率达到 96%。'],
+        bullets: ['Designed 6 interview question types and a five-dimension score report, tested with 15 students.', 'Shipped the feature and reached a 96% report generation success rate.'],
       },
     ],
     links: normalizeLinks([
       { id: 'lnk_gh', type: 'github', label: 'GitHub', url: FIXTURE_URLS[0], itemId: 'proj_demo' },
-      { id: 'lnk_demo', type: 'demo', label: '在线演示', url: FIXTURE_URLS[1], itemId: 'proj_demo' },
-      { id: 'lnk_portfolio', type: 'portfolio', label: '作品集', url: FIXTURE_URLS[2], itemId: 'proj_demo' },
-      { id: 'lnk_custom', type: 'custom', label: '案例复盘', url: FIXTURE_URLS[3], itemId: 'proj_demo' },
-      { id: 'lnk_bad', type: 'custom', label: '脚本', url: 'javascript:alert(1)', itemId: 'proj_demo' },
-      { id: 'lnk_bad2', type: 'custom', label: '数据', url: 'data:text/html,<script>alert(1)</script>', itemId: 'proj_demo' },
+      { id: 'lnk_demo', type: 'demo', label: 'Live demo', url: FIXTURE_URLS[1], itemId: 'proj_demo' },
+      { id: 'lnk_portfolio', type: 'portfolio', label: 'Portfolio', url: FIXTURE_URLS[2], itemId: 'proj_demo' },
+      { id: 'lnk_custom', type: 'custom', label: 'Case study', url: FIXTURE_URLS[3], itemId: 'proj_demo' },
+      { id: 'lnk_bad', type: 'custom', label: 'Script', url: 'javascript:alert(1)', itemId: 'proj_demo' },
+      { id: 'lnk_bad2', type: 'custom', label: 'Data', url: 'data:text/html,<script>alert(1)</script>', itemId: 'proj_demo' },
     ]),
   }
 }
@@ -80,7 +80,7 @@ function buildHtml() {
   const content = buildFixtureContent()
   const linksHtml = renderProjectLinksHtml(content, 'proj_demo', { mode: 'compact' })
   return `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>W6 PDF 链接验收</title>
+<html lang="en"><head><meta charset="utf-8"><title>W6 PDF link check</title>
 <style>${stylesCss}</style>
 <style>${resumeCss}</style>
 <style>${printCss}</style>
@@ -92,18 +92,18 @@ function buildHtml() {
     <div class="resume-preview-stage">
       <div class="resume-paper" style="--resume-font-size:9.5pt;--resume-line-height:1.35;--resume-margin:10mm;--resume-spacing:1;">
         <header class="resume-header has-no-photo">
-          <div class="name-panel"><h1>示例用户</h1><p>AI 产品经理</p></div>
+          <div class="name-panel"><h1>Example User</h1><p>AI Product Manager</p></div>
         </header>
         <section class="resume-section">
-          <div class="resume-section-title"><h3>项目经历</h3></div>
+          <div class="resume-section-title"><h3>Projects</h3></div>
           <div class="resume-section-content">
             <div class="resume-entry" data-item-index="0">
               <div class="resume-entry-heading">
                 <span class="resume-editable-ref">2023.09—2023.12</span>
-                <strong class="resume-editable-ref">示例项目</strong>
-                <em class="resume-editable-ref">项目负责人</em>
+                <strong class="resume-editable-ref">Demo Project</strong>
+                <em class="resume-editable-ref">Project lead</em>
               </div>
-              <ul><li class="resume-editable-line">设计 6 类面试题型与五维评分报告，邀请 15 位同学试用。</li></ul>
+              <ul><li class="resume-editable-line">Designed 6 interview question types and a five-dimension score report, tested with 15 students.</li></ul>
               ${linksHtml}
             </div>
           </div>
@@ -163,7 +163,7 @@ test('真实 PDF 超链接：打印克隆保留四类 <a href>，PDF 含 Link+UR
     assert.ok(dom.targets.every((t) => t === '_blank'))
     assert.ok(dom.rels.every((r) => r === 'noopener noreferrer'))
     assert.equal(dom.hasUnsafeAnchor, false, '不得渲染 javascript/data/file 链接')
-    for (const label of ['GitHub', '在线演示', '作品集', '案例复盘']) {
+    for (const label of ['GitHub', 'Live demo', 'Portfolio', 'Case study']) {
       assert.ok(dom.visibleText.includes(label), `紧凑标签行应包含 ${label}`)
     }
     assert.equal(dom.visibleText.includes('https://'), false, '紧凑标签行不展开 URL 文本')
@@ -227,10 +227,10 @@ test('真实 PDF 超链接：打印克隆保留四类 <a href>，PDF 含 Link+UR
     }
     const layout = await extractPdfLayout(pdfBuffer)
     const text = layout.text.replace(/\s+/g, '')
-    for (const label of ['GitHub', '在线演示', '作品集', '案例复盘']) {
-      assert.ok(text.includes(label), `PDF 可见文本应包含标签 ${label}`)
+    for (const label of ['GitHub', 'Live demo', 'Portfolio', 'Case study']) {
+      assert.ok(text.includes(label.replace(/\s+/g, '')), `PDF 可见文本应包含标签 ${label}`)
     }
-    assert.equal((text.match(/示例项目/g) || []).length, 1, '项目标题只显示一次')
+    assert.equal((text.match(/DemoProject/g) || []).length, 1, '项目标题只显示一次')
     for (const url of FIXTURE_URLS) {
       assert.equal(text.includes(url), false, `PDF 可见正文不应展开长 URL：${url}`)
     }
