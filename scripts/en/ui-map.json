@@ -986,5 +986,16 @@
   "请先粘贴岗位 {1} 文本后再保存。": "Paste a job {1} before saving.",
   "暂无「已发简历」的投递": "No applications at Resume sent",
   "上传后仅保存在该简历版本；不单独上传时预览默认沿用个人经历库证件照。建议 {1} 寸/{2} 寸证件照，{3}，≤{4}。": "Uploaded photos are kept with this resume version only; if you do not upload one, the preview uses the experience library photo. Recommended: {1}-inch/{2}-inch ID photo, {3}, ≤{4}.",
-  "请先选择备份文件（.{1}）": "Choose a backup file (.{1}) first."
+  "请先选择备份文件（.{1}）": "Choose a backup file (.{1}) first.",
+  "上午好，{1}": "Good morning, {1}",
+  "晚上好，{1}": "Good evening, {1}",
+  "上午好，欢迎使用 JobFlow": "Good morning, welcome to JobFlow",
+  "下午好，欢迎使用 JobFlow": "Good afternoon, welcome to JobFlow",
+  "晚上好，欢迎使用 JobFlow": "Good evening, welcome to JobFlow",
+  "刚刚": "Just now",
+  "昨天": "Yesterday",
+  "{1} 分钟前": "{1} min ago",
+  "{1} 小时前": "{1} hr ago",
+  "{1} 分钟后": "in {1} min",
+  "{1} 天后": "in {1} days"
 }
